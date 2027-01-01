@@ -1,5 +1,5 @@
-export const tools = ['pen', 'eraser', 'highlighter'];
-export function drawStroke(ctx, { points, rgb, width }, clear) {
+export const tools = ['pen', 'pencil', 'marker', 'watercolor', 'eraser', 'highlighter'];
+export function boundsOf({ points, width }) {
   // Restrict mask clearing and compositing to the touched pixels.
   let left = 1024,
     top = 1024,
@@ -12,10 +12,20 @@ export function drawStroke(ctx, { points, rgb, width }, clear) {
     right = Math.max(right, Math.ceil(x / 16 + pad));
     bottom = Math.max(bottom, Math.ceil(y / 16 + pad));
   }
-  const bounds = [left, top, right - left, bottom - top];
+  left = Math.max(0, left);
+  top = Math.max(0, top);
+  return [left, top, Math.min(1024, right) - left, Math.min(1024, bottom) - top];
+}
+export function drawStroke(ctx, stroke, clear) {
+  const { points, rgb, width, tool } = stroke;
+  const bounds = boundsOf(stroke);
   if (clear) ctx.clearRect(...bounds);
   ctx.fillStyle = ctx.strokeStyle = rgb;
   ctx.lineCap = ctx.lineJoin = 'round';
+  if (tool === 'pencil' || tool === 'marker' || tool === 'watercolor') {
+    textured(ctx, stroke);
+    return bounds;
+  }
   const [x, y, p] = points[0];
   if (
     points.length > 1 &&
@@ -51,4 +61,78 @@ export function drawStroke(ctx, { points, rgb, width }, clear) {
     prev = { x, y, r };
   }
   return bounds;
+}
+
+// Carry unused distance across vertices. Neither input frequency nor frame
+// count advances the generator.
+function stampPath(points, spacing, stamp) {
+  let remaining = spacing;
+  let [x, y, p] = points[0];
+  stamp(x / 16, y / 16, p / 1024);
+  for (let i = 1; i < points.length; i++) {
+    const [u, v, q] = points[i];
+    const length = Math.hypot(u - x, v - y) / 16;
+    for (; remaining <= length; remaining += spacing) {
+      const t = remaining / length;
+      stamp((x + t * (u - x)) / 16, (y + t * (v - y)) / 16, (p + t * (q - p)) / 1024);
+    }
+    remaining -= length;
+    x = u;
+    y = v;
+    p = q;
+  }
+}
+function textured(ctx, { points, tool, width, seed, rgb }) {
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  ctx.save();
+  if (tool === 'pencil') {
+    const spacing = Math.max(0.6, width * 0.075);
+    stampPath(points, spacing, (x, y, p) => {
+      const r = width * (0.26 + 0.22 * p);
+      const count = Math.ceil(spacing * width * (0.12 + 0.72 * p));
+      for (let i = 0; i < count; i++) {
+        const theta = random() * 2 * Math.PI,
+          rad = r * random() ** 0.72;
+        const size = 0.5 + random() * 0.9;
+        ctx.globalAlpha = (0.16 + 0.7 * p) * (0.4 + random() * 0.6);
+        ctx.fillRect(
+          x + Math.cos(theta) * rad - size / 2,
+          y + Math.sin(theta) * rad - size / 2,
+          size,
+          size,
+        );
+      }
+    });
+  } else if (tool === 'marker') {
+    ctx.rotate(-Math.PI / 5);
+    const cos = Math.cos(Math.PI / 5),
+      sin = Math.sin(Math.PI / 5);
+    stampPath(points, Math.max(0.35, width * 0.09), (x, y, p) => {
+      const w = width * (0.55 + 0.4 * p);
+      ctx.fillRect(x * cos - y * sin - w / 2, x * sin + y * cos - w * 0.15, w, w * 0.3);
+    });
+  } else {
+    // A translucent wash with a denser outer ring and uneven pigment deposits.
+    const radius = width * 0.48;
+    const wash = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
+    for (const [stop, alpha] of [
+      [0, '13'],
+      [0.62, '0d'],
+      [0.82, '1e'],
+      [0.93, '3e'],
+      [1, '00'],
+    ])
+      wash.addColorStop(stop, rgb + alpha);
+    ctx.fillStyle = wash;
+    stampPath(points, Math.max(0.5, radius * 0.22), (x, y, p) => {
+      const size = 0.7 + 0.23 * p + 0.07 * random();
+      ctx.save();
+      ctx.translate(x + (random() - 0.5) * radius * 0.07, y + (random() - 0.5) * radius * 0.07);
+      ctx.scale(size, size);
+      ctx.globalAlpha = 0.42 + 0.58 * p;
+      ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
+      ctx.restore();
+    });
+  }
+  ctx.restore();
 }
