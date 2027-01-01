@@ -1,5 +1,9 @@
+import { flood, fullRuns } from './fill.js';
+import { validateDocument, limits, encodeDocument } from './document.js';
+export { encodeDocument, decodeDocument, validateDocument } from './document.js';
+export { createPlayer } from './player.js';
 import { board, compose } from './render.js';
-import { header, history, validateStroke } from './history.js';
+import { history, validateStroke } from './history.js';
 import { collect, smooth } from './input.js';
 import { view, inverse, pair, pinch } from './viewport.js';
 
@@ -15,12 +19,34 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
     dead = false;
   let tool = { tool: 'pen', rgb: '#202124', width: 8, opacity: 255, smoothing: 0.5, usePressure: true };
   let rect, v, stroke, gesture, frame;
+  let reference,
+    baseImage,
+    compressedOK = true,
+    checkTimer,
+    generation = 0;
+  function changed() {
+    const id = ++generation;
+    clearTimeout(checkTimer);
+    compressedOK = true;
+    if (!h.exportable || h.bytes < limits.gzip - 1024 || typeof CompressionStream === 'undefined')
+      return;
+    checkTimer = setTimeout(async () => {
+      try {
+        await encodeDocument(h.document());
+      } catch (err) {
+        if (id !== generation || dead) return;
+        if (!(err instanceof RangeError)) console.error('Drawing compression failed', err);
+        compressedOK = false;
+        update();
+      }
+    }, 180);
+  }
   const pointers = new Map();
   const ready = () => !dead && phase === 'idle';
   const local = (e) => [e.clientX - rect.left, e.clientY - rect.top];
   const xy = (e) => inverse(v, local(e));
   function commands() {
-    if (!stroke) return [];
+    if (!stroke || stroke.brush.tool === 'fill') return [];
     const { brush, smoothing, parts } = stroke;
     return parts.map((raw) => ({ ...brush, points: smooth(raw, smoothing) }));
   }
@@ -33,7 +59,7 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
     display.resetTransform();
     display.clearRect(0, 0, surface.width, surface.height);
     display.setTransform(sx * v.s, 0, 0, sy * v.s, sx * v.x, sy * v.y);
-    compose(display, h.layers, commands(), mask, scratch);
+    compose(display, h.layers, commands(), mask, scratch, reference);
   }
   function update() {
     if (dead) return;
@@ -48,14 +74,33 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
       activeLayer: active,
       zoom: v.z,
       dirty: h.cursor !== clean,
-      exportable: h.exportable,
+      exportable: h.exportable && compressedOK,
     });
   }
   function push(s, joined) {
-    h.push(s, joined);
+    h.push(joined ? { ...s, join: true } : s);
+    changed();
     if (h.cursor <= clean) clean = -1;
   }
+  function pointAt([x, y]) {
+    if (x < 0 || y < 0 || x > 1024 || y > 1024) return null;
+    return [Math.min(1023, Math.floor(x)), Math.min(1023, Math.floor(y))];
+  }
   function finish() {
+    if (stroke?.brush.tool === 'fill') {
+      const at = pointAt(stroke.last);
+      if (at) {
+        const { rgb, layer } = stroke.brush;
+        let runs;
+        if (!h.cursor && !baseImage) {
+          runs = rgb.toLowerCase() === '#ffffff' ? [] : fullRuns();
+        } else {
+          compose(scratch, h.layers);
+          runs = flood(scratch.getImageData(0, 0, 1024, 1024).data, ...at, rgb);
+        }
+        if (runs.length) push({ op: 'fill', layer, rgb, runs });
+      }
+    }
     commands().forEach((s, index) => push(s, index > 0));
     stroke = null;
   }
@@ -170,8 +215,10 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
     update();
     return ++session;
   }
-  function replace(next) {
+  function replace(next, base) {
+    baseImage = base;
     h = next;
+    changed();
     active = h.layers.at(-1).id;
     clean = h.cursor;
     v = view(rect.width, rect.height);
@@ -188,16 +235,38 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
   function step(delta) {
     if (!ready()) return;
     h.step(delta);
+    changed();
     update();
   }
   return {
     setTool(options) {
-      const next = { ...tool, ...options };
+      const next = { ...tool };
+      for (const key of Object.keys(tool)) if (Object.hasOwn(options, key)) next[key] = options[key];
       if (options.tool && options.tool !== tool.tool && options.opacity === undefined)
-        next.opacity = options.tool === 'highlighter' ? 82 : 255;
-      validateStroke({ ...next, seed: 0, points: [[0, 0, 0, 0]] });
-      if (!(next.smoothing >= 0 && next.smoothing <= 1)) throw new RangeError('Invalid smoothing');
+        next.opacity = { highlighter: 82, marker: 166, watercolor: 190 }[options.tool] ?? 255;
+      validateStroke({
+        ...next,
+        tool: next.tool === 'fill' ? 'pen' : next.tool,
+        seed: 0,
+        points: [[0, 0, 0, 0]],
+      });
+      if (!Number.isFinite(next.smoothing) || next.smoothing < 0 || next.smoothing > 1)
+        throw new RangeError('Invalid smoothing');
       tool = next;
+    },
+    pickColor(clientX, clientY) {
+      resize();
+      const at = pointAt(xy({ clientX, clientY }));
+      if (!at) return null;
+      compose(scratch, h.layers);
+      const data = scratch.getImageData(...at, 1, 1).data;
+      return '#' + Array.from(data.slice(0, 3), (n) => n.toString(16).padStart(2, '0')).join('');
+    },
+    setReference(image, { x = 0, y = 0, scale = 1, opacity = 0.4 } = {}) {
+      if (![x, y, scale, opacity].every(Number.isFinite) || scale <= 0 || opacity < 0 || opacity > 255)
+        throw new RangeError('Invalid reference placement');
+      reference = image ? { image, x, y, scale, opacity: opacity > 1 ? opacity / 255 : opacity } : null;
+      draw();
     },
     undo: () => step(-1),
     redo: () => step(1),
@@ -226,7 +295,10 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
         image.crossOrigin = 'anonymous';
         image.src = source instanceof Blob ? (url = URL.createObjectURL(source)) : source;
         await image.decode();
-        if (id === session) replace(history(mask, board(image).canvas));
+        if (id === session) {
+          const base = board(image).canvas;
+          replace(history(mask, base), base);
+        }
       } catch (err) {
         if (id === session) {
           phase = 'error';
@@ -240,11 +312,12 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
     loadDocument(doc) {
       begin();
       try {
-        if (!Object.keys(header).every((k) => doc[k] === header[k]) || !Array.isArray(doc.ops))
-          throw new Error('Unsupported drawing document');
-        const next = history(mask);
+        validateDocument(doc, { local: true });
+        if (doc.base && !baseImage) throw new Error('Load the base image first');
+        const base = doc.base ? baseImage : null;
+        const next = history(mask, base);
         for (const op of structuredClone(doc.ops)) next.push(op);
-        replace(next);
+        replace(next, base);
       } catch (err) {
         phase = 'error';
         update();
@@ -272,6 +345,8 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
     },
     destroy() {
       dead = true;
+      clearTimeout(checkTimer);
+      reference = baseImage = null;
       session++;
       observer.disconnect();
       listeners.forEach((fn) => fn());
