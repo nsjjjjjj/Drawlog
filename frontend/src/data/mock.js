@@ -128,6 +128,7 @@ export const saveDrawing = call('saveDrawing', async ({ image, strokes, sharePro
   emit('feed');
   return { ...mine, strokesSaved: Boolean(strokes) };
 });
+export const setShareProcess = call('setShareProcess', (_id, share) => { if (mine) mine.shareProcess = share; emit('feed'); });
 async function gzip(value) {
   return new Response(new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip')), { headers: { 'Content-Type': 'application/gzip' } }).blob();
 }

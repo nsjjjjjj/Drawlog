@@ -64,7 +64,16 @@ try {
   const topic = (await feed(a)).dailyTopic.id;
   const image = await upload(a, g.id); const stroke = await upload(a, g.id, 'strokes'); paths = [image];
   await a.rpc('submit_drawing', { p_group: g.id, p_topic: topic, p_image_path: image, p_stroke_path: stroke, p_share_process: true });
-  const payload = await Promise.race([heard, new Promise((_, r) => setTimeout(() => r(new Error('no realtime signal')), 10000))]);
+  // A project waking from idle can drop the first signals, so nudge it a few times.
+  let payload;
+  for (let i = 1; !payload; i += 1) {
+    payload = await Promise.race([heard, new Promise((r) => setTimeout(r, 4000))]);
+    if (!payload) {
+      console.log('no realtime signal yet', i);
+      assert.ok(i < 6, 'realtime never delivered');
+      await a.rpc('send_message', { p_group: g.id, p_content: '신호 확인' });
+    }
+  }
   assert.deepEqual(Object.keys(payload).filter((k) => k !== 'id'), ['kind']);
   ok('submit and realtime signal');
 

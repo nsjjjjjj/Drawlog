@@ -22,7 +22,7 @@ create function realtime.topic() returns text language sql stable as $$ select c
 create function realtime.send(payload jsonb, event text, topic text, private boolean) returns void language sql
   as $$ insert into realtime.messages values (topic, event, payload, private) $$;
 `;
-const MIGRATIONS = ['20270101000100_schema', '20270101000200_rules', '20270101000300_api', '20270101000500_signup_trigger'];
+const MIGRATIONS = ['20270101000100_schema', '20270101000200_rules', '20270101000300_api', '20270101000500_signup_trigger', '20270101000600_review_fixes'];
 
 const SNAPSHOT = new URL('./.snapshot.tar', import.meta.url);
 
