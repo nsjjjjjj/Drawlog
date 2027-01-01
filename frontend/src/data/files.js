@@ -1,24 +1,26 @@
 import { supabase, toApiError } from './client.js';
 
 const LIFETIME = 600;
-const cache = new Map();
+let cache = new Map();
 
-export const clearFileCache = () => cache.clear();
+// Replaced rather than emptied, so a request still in flight cannot add links for the previous user.
+export const clearFileCache = () => { cache = new Map(); };
 
 /** Signed links for private files. Paths the caller may not see resolve to null. */
 export async function signedUrls(bucket, paths) {
+  const links = cache;
   const now = Date.now();
   const wanted = [...new Set(paths.filter(Boolean))];
-  const missing = wanted.filter((path) => !(cache.get(`${bucket}/${path}`)?.until > now));
+  const missing = wanted.filter((path) => !(links.get(`${bucket}/${path}`)?.until > now));
   if (missing.length) {
     const { data, error } = await supabase.storage.from(bucket).createSignedUrls(missing, LIFETIME);
     if (error) throw toApiError(error);
     // Refresh a minute early so a link never expires while the page is using it.
     for (const row of data) {
-      if (row.signedUrl) cache.set(`${bucket}/${row.path}`, { url: row.signedUrl, until: now + (LIFETIME - 60) * 1000 });
+      if (row.signedUrl) links.set(`${bucket}/${row.path}`, { url: row.signedUrl, until: now + (LIFETIME - 60) * 1000 });
     }
   }
-  return Object.fromEntries(wanted.map((path) => [path, cache.get(`${bucket}/${path}`)?.url ?? null]));
+  return Object.fromEntries(wanted.map((path) => [path, links.get(`${bucket}/${path}`)?.url ?? null]));
 }
 
 export async function upload(bucket, path, blob) {

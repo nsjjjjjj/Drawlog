@@ -20,10 +20,22 @@ export function paint(ctx, stroke, mask) {
   ctx.drawImage(mask.canvas, ...bounds, ...bounds);
   ctx.restore();
 }
-export function compose(ctx, layers, preview, mask, scratch) {
+export function compose(ctx, layers, preview, mask, scratch, reference) {
   ctx.save();
   ctx.fillStyle = 'white';
   ctx.fillRect(0, 0, 1024, 1024);
+  if (reference) {
+    const { image, x, y, scale, opacity } = reference;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, 1024, 1024);
+    ctx.clip();
+    ctx.globalAlpha = opacity;
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+    ctx.drawImage(image, 0, 0);
+    ctx.restore();
+  }
   for (const l of layers) {
     if (!l.visible) continue;
     let source = l.ctx.canvas;

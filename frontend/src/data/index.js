@@ -23,7 +23,10 @@ async function server(path, { body, token } = {}) {
 
 /** Calls back with the user id, or null when signed out. Returns an unsubscribe function. */
 export function onSession(callback) {
-  const { data } = supabase.auth.onAuthStateChange((_event, session) => callback(session?.user.id ?? null));
+  const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    // Supabase holds its auth lock during this event; calling it from inside would deadlock.
+    setTimeout(() => callback(session?.user.id ?? null));
+  });
   return () => data.subscription.unsubscribe();
 }
 
@@ -41,7 +44,6 @@ export async function signUp({ nickname, email, password }) {
 
 export async function signOut() {
   clearFileCache();
-  await supabase.removeAllChannels();
   const { error } = await supabase.auth.signOut({ scope: 'local' });
   if (error) throw toApiError(error);
 }
@@ -137,6 +139,7 @@ export async function saveDrawing({ userId, groupId, topicId, image, strokes, sh
   });
   return { ...drawing, strokesSaved: Boolean(strokePath) };
 }
+export const setShareProcess = (drawingId, share) => rpc('set_share_process', { p_drawing: drawingId, p_share: share });
 export const downloadStrokes = (path) => download('strokes', path);
 export const downloadImage = (path) => download('drawings', path);
 
@@ -162,7 +165,7 @@ export const deleteMessage = (id) => rpc('delete_message', { p_id: id });
 
 /**
  * Calls back with 'chat', 'feed' or 'members' when that part of the group changed, and 'all' after any gap.
- * Falls back to a 30 second poll while the live connection is down.
+ * Also refreshes every 30 seconds while visible: a project waking from idle can drop signals even when joined.
  */
 export function watchGroup(groupId, onChange) {
   let closed = false;
@@ -170,7 +173,7 @@ export function watchGroup(groupId, onChange) {
   let retry;
   let attempts = 0;
   const poll = setInterval(() => {
-    if (!document.hidden && channel?.state !== 'joined') onChange('all');
+    if (!document.hidden) onChange('all');
   }, 30000);
   const wake = () => { if (!document.hidden) onChange('all'); };
   document.addEventListener('visibilitychange', wake);

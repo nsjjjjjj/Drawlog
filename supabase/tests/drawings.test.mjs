@@ -93,3 +93,28 @@ test('cleanup only collects unattached uploads older than a day', async () => {
   await db.rpc(null, 'finish_file_deletions', { p_bucket: 'drawings', p_paths: [stale] }, 'service_role');
   assert.equal((await db.admin('select 1 from app.file_deletions where path = $1', [stale])).length, 0);
 });
+
+test('the author can hide a shared process later, others cannot change it', async () => {
+  const { id, users: [a, b] } = await db.group(2);
+  const stroke = await db.upload(a, id, 'strokes');
+  const d = await db.draw(a, id, { p_stroke_path: stroke, p_share_process: true }); await db.draw(b, id);
+  await db.setToday('2027-01-11');
+  assert.equal(await db.canRead(b, 'strokes', stroke), true);
+  await fails(db.rpc(b, 'set_share_process', { p_drawing: d.id, p_share: false }), 'DRAWING_NOT_FOUND');
+  await db.rpc(a, 'set_share_process', { p_drawing: d.id, p_share: false });
+  assert.equal(await db.canRead(b, 'strokes', stroke), false);
+  assert.equal(await db.canRead(a, 'strokes', stroke), true);
+  await db.setToday('2027-01-10');
+});
+
+test('cleanup never hands out a file in use and old uploads cannot be attached', async () => {
+  const { id, users: [a] } = await db.group(1);
+  const old = await db.upload(a, id);
+  await db.admin("update storage.objects set created_at = now() - interval '13 hours' where name = $1", [old]);
+  const topic = (await feed(a, id)).dailyTopic.id;
+  await fails(db.rpc(a, 'submit_drawing', { p_group: id, p_topic: topic, p_image_path: old }), 'BAD_REQUEST');
+  const used = (await db.draw(a, id)).imagePath;
+  await db.admin("insert into app.file_deletions (bucket, path) values ('drawings', $1)", [used]);
+  const paths = (await db.as(null, 'select * from public.next_file_deletions()', [], 'service_role')).map((x) => x.path);
+  assert.equal(paths.includes(used), false);
+});

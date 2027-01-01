@@ -19,7 +19,7 @@ test('clients cannot touch tables or internal functions', async () => {
 test('no RPC is open to anonymous callers and service RPCs reject users', async () => {
   const fns = await db.admin(`select proname, prosecdef, proconfig, has_function_privilege('anon', oid, 'execute') anon,
     has_function_privilege('authenticated', oid, 'execute') auth from pg_proc where pronamespace = 'public'::regnamespace`);
-  assert.equal(fns.length, 30);
+  assert.equal(fns.length, 31);
   for (const f of fns) {
     assert.equal(f.anon, false, f.proname);
     assert.equal(f.prosecdef, true, f.proname);
