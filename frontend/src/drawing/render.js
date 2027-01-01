@@ -2,7 +2,7 @@ import { drawStroke } from './brushes.js';
 export function board(source) {
   const c = document.createElement('canvas');
   c.width = c.height = 1024;
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   if (source) ctx.drawImage(source, 0, 0, 1024, 1024);
   return ctx;
 }

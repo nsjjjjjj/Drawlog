@@ -6,7 +6,7 @@ import { view, inverse, pair, pinch } from './viewport.js';
 export function createDrawingEngine({ surface, onState = () => {} }) {
   const mask = board(),
     scratch = board(),
-    display = surface.getContext('2d');
+    display = surface.getContext('2d', { willReadFrequently: true });
   let h = history(mask),
     active = 1,
     phase = 'idle',
