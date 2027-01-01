@@ -133,7 +133,9 @@ begin
   insert into app.profiles (id, nickname) values (new.id, case when char_length(n) >= 2 then n else '새 친구' end);
   return new;
 end $$;
-create trigger drawlog_signup after insert on auth.users for each row execute function app.on_signup();
+-- The auth schema is shared with another app. Only accounts our server created carry this app_metadata flag.
+create trigger drawlog_signup after insert on auth.users for each row
+  when (new.raw_app_meta_data ->> 'app' = 'drawlog') execute function app.on_signup();
 
 create function app.queue_drawing_files() returns trigger language plpgsql set search_path = '' as $$
 begin

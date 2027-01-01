@@ -366,10 +366,12 @@ begin
   end if;
 end $$;
 
--- Service-role only: called by the delete-account function before it removes the auth user. Safe to repeat.
-create function public.delete_account_data(p_user uuid) returns void language plpgsql security definer set search_path = '' as $$
+-- Service-role only: called by api/delete-account before it removes the auth user. Safe to repeat.
+-- Returns false for accounts of the other app sharing this project, which must never be removed from here.
+create function public.delete_account_data(p_user uuid) returns boolean language plpgsql security definer set search_path = '' as $$
 declare m app.members; next_owner uuid;
 begin
+  if not exists (select 1 from app.profiles where id = p_user) then return false; end if;
   for m in select * from app.members where user_id = p_user order by group_id loop
     perform app.lock_group(m.group_id);
     delete from app.members where group_id = m.group_id and user_id = p_user;
@@ -386,6 +388,17 @@ begin
   update app.messages set deleted_at = now() where user_id = p_user and deleted_at is null;
   update app.profiles set status = 'DELETED', deleted_at = coalesce(deleted_at, now()), nickname = '탈퇴한 사용자', avatar_path = null
     where id = p_user;
+  return true;
+end $$;
+
+-- Service-role only. Allows 10 sign-ups per address an hour.
+create function public.allow_signup(p_key text) returns boolean language plpgsql security definer set search_path = '' as $$
+declare n int;
+begin
+  delete from app.signup_attempts where window_start < now() - interval '1 hour';
+  insert into app.signup_attempts as a (key) values (p_key)
+    on conflict (key) do update set hits = a.hits + 1 returning hits into n;
+  return n <= 10;
 end $$;
 
 -- Service-role only. Adds uploads that were never attached (older than a day), then returns a batch to delete.
@@ -412,10 +425,10 @@ begin
     and p.proname in ('get_me','update_nickname','set_avatar','list_groups','get_group','create_group','join_group','update_group',
       'transfer_owner','leave_group','remove_member','get_feed','get_feed_dates','list_suggestions','suggest_topic','update_suggestion',
       'delete_suggestion','vote_topic','submit_drawing','list_messages','send_message','delete_message','list_notifications',
-      'read_notifications','get_notification_settings','set_notifications','delete_account_data','next_file_deletions','finish_file_deletions')
+      'read_notifications','get_notification_settings','set_notifications','delete_account_data','next_file_deletions','finish_file_deletions','allow_signup')
   loop
     execute format('revoke execute on function %s from public, anon, authenticated, service_role', f.sig);
     execute format('grant execute on function %s to %s', f.sig,
-      case when f.proname in ('delete_account_data','next_file_deletions','finish_file_deletions') then 'service_role' else 'authenticated' end);
+      case when f.proname in ('delete_account_data','next_file_deletions','finish_file_deletions','allow_signup') then 'service_role' else 'authenticated' end);
   end loop;
 end $$;

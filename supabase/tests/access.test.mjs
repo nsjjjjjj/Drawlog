@@ -19,13 +19,13 @@ test('clients cannot touch tables or internal functions', async () => {
 test('no RPC is open to anonymous callers and service RPCs reject users', async () => {
   const fns = await db.admin(`select proname, prosecdef, proconfig, has_function_privilege('anon', oid, 'execute') anon,
     has_function_privilege('authenticated', oid, 'execute') auth from pg_proc where pronamespace = 'public'::regnamespace`);
-  assert.equal(fns.length, 29);
+  assert.equal(fns.length, 30);
   for (const f of fns) {
     assert.equal(f.anon, false, f.proname);
     assert.equal(f.prosecdef, true, f.proname);
     assert.deepEqual(f.proconfig, ['search_path=""'], f.proname);
   }
-  assert.deepEqual(fns.filter((f) => !f.auth).map((f) => f.proname).sort(), ['delete_account_data', 'finish_file_deletions', 'next_file_deletions']);
+  assert.deepEqual(fns.filter((f) => !f.auth).map((f) => f.proname).sort(), ['allow_signup', 'delete_account_data', 'finish_file_deletions', 'next_file_deletions']);
   await fails(db.rpc(null, 'get_me'), 'UNAUTHORIZED');
 });
 
@@ -61,4 +61,19 @@ test('avatars are visible to group mates only', async () => {
   await fails(db.rpc(b, 'set_avatar', { p_path: path }), 'BAD_REQUEST');
   await db.rpc(a, 'set_avatar', { p_path: path });
   assert.deepEqual([await db.canRead(b, 'avatars', path), await db.canRead(outsider, 'avatars', path)], [true, false]);
+});
+
+test('accounts of the other app in this project are ignored', async () => {
+  const player = await db.user('게임유저', 'meltdown');
+  assert.equal((await db.admin('select 1 from app.profiles where id = $1', [player])).length, 0);
+  await fails(db.rpc(player, 'list_groups'), 'UNAUTHORIZED');
+  await assert.rejects(db.upload(player, null, 'avatars'), /row-level security/);
+  assert.equal(await db.rpc(null, 'delete_account_data', { p_user: player }, 'service_role'), false);
+});
+
+test('sign-ups are limited per address', async () => {
+  const tries = [];
+  for (let i = 0; i < 11; i += 1) tries.push(await db.rpc(null, 'allow_signup', { p_key: 'k' }, 'service_role'));
+  assert.deepEqual([tries[9], tries[10]], [true, false]);
+  assert.equal(await db.rpc(null, 'allow_signup', { p_key: 'other' }, 'service_role'), true);
 });

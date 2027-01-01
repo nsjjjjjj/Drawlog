@@ -1,6 +1,6 @@
 import { PGlite } from '@electric-sql/pglite';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
 // Minimal stand-ins for the parts of Supabase the migrations touch.
@@ -9,7 +9,7 @@ create role anon; create role authenticated; create role service_role bypassrls;
 alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
 create schema auth; create schema storage; create schema realtime;
 grant usage on schema public, auth, storage, realtime to anon, authenticated, service_role;
-create table auth.users (id uuid primary key, raw_user_meta_data jsonb);
+create table auth.users (id uuid primary key, raw_user_meta_data jsonb, raw_app_meta_data jsonb);
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.uid', true), '')::uuid $$;
 create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
 create table storage.objects (bucket_id text, name text, created_at timestamptz default now(), primary key (bucket_id, name));
@@ -22,12 +22,21 @@ create function realtime.topic() returns text language sql stable as $$ select c
 create function realtime.send(payload jsonb, event text, topic text, private boolean) returns void language sql
   as $$ insert into realtime.messages values (topic, event, payload, private) $$;
 `;
-const MIGRATIONS = ['20270101000100_schema', '20270101000200_rules', '20270101000300_api'];
+const MIGRATIONS = ['20270101000100_schema', '20270101000200_rules', '20270101000300_api', '20270101000500_signup_trigger'];
 
-export async function createDb() {
+const SNAPSHOT = new URL('./.snapshot.tar', import.meta.url);
+
+// Migrating a fresh database is the slow part, so prepare.mjs does it once and every test file loads the result.
+export async function prepare() {
   const pg = await PGlite.create();
   await pg.exec(SUPABASE_STUB);
   for (const name of MIGRATIONS) await pg.exec(await readFile(new URL(`../migrations/${name}.sql`, import.meta.url), 'utf8'));
+  await writeFile(SNAPSHOT, Buffer.from(await (await pg.dumpDataDir('none')).arrayBuffer()));
+  await pg.close();
+}
+
+export async function createDb() {
+  const pg = await PGlite.create({ loadDataDir: new Blob([await readFile(SNAPSHOT)]) });
   const admin = async (sql, params) => (await pg.query(sql, params)).rows;
 
   // Runs as the real client role, so grants and RLS apply.
@@ -43,9 +52,11 @@ export async function createDb() {
     const rows = await as(user, `select public.${name}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')}) as r`, Object.values(args), role);
     return rows[0].r;
   }
-  async function user(nickname) {
+  async function user(nickname, app = 'drawlog') {
     const id = randomUUID();
+    // Same two steps as Supabase Auth.
     await admin('insert into auth.users values ($1, $2)', [id, JSON.stringify({ nickname })]);
+    await admin('update auth.users set raw_app_meta_data = $2 where id = $1', [id, JSON.stringify({ app })]);
     return id;
   }
   async function upload(owner, group, bucket = 'drawings') {

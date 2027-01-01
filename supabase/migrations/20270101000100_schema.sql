@@ -112,6 +112,13 @@ create table app.file_deletions (
   primary key (bucket, path)
 );
 
+-- Sign-up attempts per hashed address.
+create table app.signup_attempts (
+  key text primary key,
+  window_start timestamptz not null default now(),
+  hits int not null default 1
+);
+
 do $$
 declare t record;
 begin

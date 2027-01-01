@@ -2,6 +2,11 @@
   "name": "drawlog-db-tests",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test --test-concurrency=3 *.test.mjs" },
-  "devDependencies": { "@electric-sql/pglite": "0.6.4" }
+  "scripts": {
+    "test": "node prepare.mjs && node --test --test-concurrency=2 *.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "pg": "^8.23.1"
+  }
 }
