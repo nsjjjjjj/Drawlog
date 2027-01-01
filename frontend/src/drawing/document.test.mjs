@@ -115,3 +115,16 @@ test('scanline flood expands through one edge pixel without crossing the wall', 
   assert.ok(runs.every(([y, a, b], i) => i === y && a === 0 && b === 500));
   assert.deepEqual(flood(data, 0, 0, '#ffffff'), []);
 });
+test('compressed limit is independent of JSON and point limits', async () => {
+  let seed = 125;
+  const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+  const points = Array.from({ length: 140000 }, (_, i) => [
+    next() >>> 18,
+    next() >>> 18,
+    next() >>> 22,
+    i >> 2,
+  ]);
+  const drawing = doc({ ...stroke, points });
+  validateDocument(drawing);
+  await assert.rejects(encodeDocument(drawing), /768 KiB/);
+});
