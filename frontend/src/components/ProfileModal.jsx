@@ -108,8 +108,8 @@ export default function ProfileModal({
     setBusy(true);
     setDeleteError('');
     try {
-      if (me?.id) await drafts?.clearUser?.(me.id);
       await deleteAccount();
+      if (me?.id) await drafts?.clearUser?.(me.id).catch(() => {});
       setConfirmDelete(false);
       onClose();
     } catch (err) {

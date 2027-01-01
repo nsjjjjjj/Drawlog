@@ -1,5 +1,6 @@
 // In-memory stand-in with the same exports as index.js. Only used by `vite --mode mock` and UI tests.
-// URL options: ?as=guest | empty | locked (default) | done, and ?fail=<function name> to see error states.
+// URL options: ?as=guest | empty | locked (default) | done, ?fail=<function name>[:<code>] to see error states,
+// and ?history for a second page of chat.
 export class ApiError extends Error {
   constructor(message, code) {
     super(message);
@@ -8,7 +9,7 @@ export class ApiError extends Error {
 }
 const options = new URLSearchParams(window.location.search);
 const scene = options.get('as') ?? 'locked';
-const today = '2027-01-10';
+let today = '2027-01-10';
 const tomorrow = '2027-01-11';
 const names = ['성준', '하늘', '민지', '도윤'];
 const art = (i) => `data:image/svg+xml,${encodeURIComponent([
@@ -45,7 +46,8 @@ const emit = (kind) => setTimeout(() => watchers.forEach((watcher) => watcher(ki
 // Every call is async and fails on request, like the real thing.
 const call = (name, fn) => async (...args) => {
   await new Promise((resolve) => setTimeout(resolve, 60));
-  if (options.get('fail') === name) throw new ApiError('연결에 문제가 있습니다. 잠시 뒤 다시 시도해 주세요.', 'NETWORK');
+  const [failing, code = 'NETWORK'] = (options.get('fail') ?? '').split(':');
+  if (failing === name) throw new ApiError('연결에 문제가 있습니다. 잠시 뒤 다시 시도해 주세요.', code);
   return structuredClone(await fn(...args));
 };
 const view = (group) => ({
@@ -58,6 +60,9 @@ const find = (id) => {
   return group;
 };
 const session = (on) => { signedIn = on; listeners.forEach((listener) => listener(on ? me.id : null)); };
+
+// Lets a test move the server past midnight while a screen is open.
+window.mockMidnight = () => { today = tomorrow; emit('all'); };
 
 export function onSession(callback) {
   listeners.push(callback);
@@ -139,8 +144,9 @@ export async function downloadStrokes(path) {
 }
 export const downloadImage = async (path) => saved.get(path) ?? (await fetch(art(Number(path.slice(1))))).blob();
 
-export const listMessages = call('listMessages', () => ({
-  messages: messages.map((item) => (item.quote && !mine ? { ...item, quote: { ...item.quote, locked: true, imageUrl: null } } : item)), nextCursor: null,
+const older = [1, 2].map((i) => ({ ...messages[0], id: i - 10, content: `지난 대화 ${i}` }));
+export const listMessages = call('listMessages', (_group, before = null) => (before ? { messages: older, nextCursor: null } : {
+  messages: messages.map((item) => (item.quote && !mine ? { ...item, quote: { ...item.quote, locked: true, imageUrl: null } } : item)), nextCursor: options.has('history') ? 1 : null,
 }));
 export const sendMessage = call('sendMessage', (_group, { content, drawingId, replyToId }) => {
   const reply = messages.find((item) => item.id === replyToId);
@@ -156,6 +162,7 @@ export const sendMessage = call('sendMessage', (_group, { content, drawingId, re
 export const deleteMessage = call('deleteMessage', (id) => { messages = messages.filter((item) => item.id !== id); emit('chat'); });
 export function watchGroup(_id, onChange) {
   watchers.push(onChange);
+  setTimeout(() => onChange('all')); // The real one reports 'all' as soon as it connects.
   return () => { watchers = watchers.filter((item) => item !== onChange); };
 }
 

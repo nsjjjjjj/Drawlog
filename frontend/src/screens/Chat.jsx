@@ -35,6 +35,8 @@ export default function Chat({
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
   const prevLenRef = useRef(0);
+  const pagedRef = useRef(false);
+  const [openQuote, setOpenQuote] = useState(null);
 
   const loadLatest = useCallback(
     async ({ silent = false } = {}) => {
@@ -56,13 +58,13 @@ export default function Chat({
           const older = prev.filter((m) => m.id < oldestLatestId && !latestIds.has(m.id));
           return [...older, ...latest];
         });
-        if (!silent) {
-          setNextCursor(page.nextCursor ?? null);
-        }
+        // A live refresh can overtake the first load, so whichever finishes first sets the cursor.
+        if (!silent || !pagedRef.current) setNextCursor(page.nextCursor ?? null);
+        pagedRef.current = true;
         setError('');
       } catch (err) {
         if (reqRef.current !== reqId) return;
-        if (!silent) setError(err.message || '채팅을 불러오지 못했어요.');
+        if (!pagedRef.current) setError(err.message || '채팅을 불러오지 못했어요.');
       } finally {
         if (reqRef.current === reqId) setLoading(false);
       }
@@ -73,6 +75,7 @@ export default function Chat({
   useEffect(() => {
     setMessages([]);
     setNextCursor(null);
+    pagedRef.current = false;
     setReplyTarget(null);
     setActionError('');
     prevLenRef.current = 0;
@@ -221,7 +224,9 @@ export default function Chat({
                           <button
                             type="button"
                             className="msg-quote-ref"
-                            onClick={() => onOpenQuotedDrawing?.(message.quote.drawingId)}
+                            onClick={() => {
+                              if (!onOpenQuotedDrawing?.(message.quote.drawingId)) setOpenQuote(message.quote);
+                            }}
                           >
                             <span className="msg-quote-thumb">
                               {message.quote.imageUrl ? (
@@ -357,6 +362,13 @@ export default function Chat({
           <ArrowUp size={18} strokeWidth={2} />
         </button>
       </form>
+
+      <Modal open={Boolean(openQuote)} title={`${openQuote?.nickname ?? ''}의 그림`} onClose={() => setOpenQuote(null)}>
+        {openQuote?.imageUrl && (
+          <img src={openQuote.imageUrl} alt={`${openQuote.nickname}의 그림`} style={{ display: 'block', width: '100%', borderRadius: 12 }} />
+        )}
+        <p>{openQuote?.topic}</p>
+      </Modal>
 
       <Modal
         open={pickerOpen}

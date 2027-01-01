@@ -251,18 +251,18 @@ export default function App() {
     return <Login inviteCode={pendingInviteCode} />;
   }
 
-  if (meLoading && !me) {
+  if (meError && !me && !meLoading) {
     return (
       <main className="screen" style={{ justifyContent: 'center' }}>
-        <LoadingState label="내 정보를 불러오는 중…" />
+        <ErrorState message={meError} onRetry={() => { loadMe(); loadGroups(); }} />
       </main>
     );
   }
 
-  if (meError && !me) {
+  if (!me) {
     return (
       <main className="screen" style={{ justifyContent: 'center' }}>
-        <ErrorState message={meError} onRetry={() => { loadMe(); loadGroups(); }} />
+        <LoadingState label="내 정보를 불러오는 중…" />
       </main>
     );
   }

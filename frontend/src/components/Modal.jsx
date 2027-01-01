@@ -22,6 +22,9 @@ export default function Modal({
 }) {
   const panelRef = useRef(null);
   const prevFocusRef = useRef(null);
+  // Read through a ref: callers pass new functions on every render, and re-running the effect would steal focus while typing.
+  const closeRef = useRef(null);
+  closeRef.current = disableClose ? null : onClose;
 
   useEffect(() => {
     if (!open) return undefined;
@@ -38,9 +41,9 @@ export default function Modal({
 
     const onKeyDown = (event) => {
       if (event.key === 'Escape') {
-        if (!disableClose) {
+        if (closeRef.current) {
           event.stopPropagation();
-          onClose?.();
+          closeRef.current();
         }
         return;
       }
@@ -74,7 +77,7 @@ export default function Modal({
         prev.focus();
       }
     };
-  }, [open, onClose, disableClose]);
+  }, [open]);
 
   if (!open) return null;
 

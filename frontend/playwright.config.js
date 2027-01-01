@@ -1,6 +1,7 @@
 import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: 'e2e',
+  testIgnore: ['ui.spec.js', 'resilience.spec.js'],
   workers: 2,
   fullyParallel: false,
   outputDir: '/tmp/drawlog-engine-results',

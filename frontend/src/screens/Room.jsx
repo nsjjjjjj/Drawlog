@@ -45,7 +45,8 @@ export default function Room({
   const [groupError, setGroupError] = useState('');
 
   const [today, setToday] = useState(me?.today || '');
-  const [date, setDate] = useState(routeDate || me?.today || '');
+  // The address decides the day; without one it is always the server's today.
+  const date = routeDate || today;
   const [recordDates, setRecordDates] = useState([]);
   const [feed, setFeed] = useState(null);
   const [feedLoading, setFeedLoading] = useState(true);
@@ -67,20 +68,6 @@ export default function Room({
     }
   }, [initialGroup, groupId]);
 
-  // Sync date from URL routeDate or server today
-  useEffect(() => {
-    if (me?.today && !today) {
-      setToday(me.today);
-      setDate((prev) => prev || routeDate || me.today);
-    }
-  }, [me?.today, today, routeDate]);
-
-  useEffect(() => {
-    if (routeDate && routeDate !== date) {
-      setDate(routeDate);
-    }
-  }, [routeDate]);
-
   // Reset per-group state when switching groups
   useEffect(() => {
     setFeed(null);
@@ -89,7 +76,6 @@ export default function Room({
     setGroupError('');
     setChatQuote(null);
     setGroupMenu({ open: false, view: 'main' });
-    setDate(routeDate || me?.today || '');
   }, [groupId]);
 
   const loadGroupInfo = useCallback(async () => {
@@ -154,6 +140,9 @@ export default function Room({
     if (date) loadFeed(date, { silent: false });
   }, [date, loadFeed]);
 
+  const dateRef = useRef(date);
+  dateRef.current = date;
+
   // Live updates via watchGroup
   useEffect(() => {
     if (!groupId) return undefined;
@@ -162,17 +151,17 @@ export default function Room({
         setChatRefreshSignal((n) => n + 1);
       }
       if (kind === 'feed' || kind === 'all') {
-        if (date) loadFeed(date, { silent: true });
+        if (dateRef.current) loadFeed(dateRef.current, { silent: true });
         loadDates();
         onGroupsChanged?.();
       }
       if (kind === 'members' || kind === 'all') {
         loadGroupInfo();
-        if (date) loadFeed(date, { silent: true });
-        onGroupsChanged?.();
+        if (kind === 'members' && dateRef.current) loadFeed(dateRef.current, { silent: true });
+        if (kind === 'members') onGroupsChanged?.();
       }
     });
-  }, [groupId, date, loadFeed, loadDates, loadGroupInfo, onGroupsChanged]);
+  }, [groupId, loadFeed, loadDates, loadGroupInfo, onGroupsChanged]);
 
   const effectiveToday = feed?.today || today || me?.today || '';
   const isToday = Boolean(effectiveToday && date === effectiveToday);
@@ -217,9 +206,17 @@ export default function Room({
 
   const canOpenStudio = Boolean(isToday && feedReadyForDate && feed?.dailyTopic);
 
+  // Keep what the editor was opened with: midnight or an edit from another device must not close or
+  // reset a drawing in progress. The server still refuses a late or conflicting save.
+  const studioRef = useRef(null);
+  if (subScreen !== 'studio' || studioRef.current?.groupId !== groupId) studioRef.current = null;
+  if (subScreen === 'studio' && !studioRef.current && canOpenStudio) {
+    studioRef.current = { groupId, topic: feed.dailyTopic, today: effectiveToday, existingDrawing: myDrawing };
+  }
+  const studio = studioRef.current;
+
   function handleDateChange(nextDate) {
     if (!nextDate || nextDate === date) return;
-    setDate(nextDate);
     onNavigate?.({
       screen: 'room',
       groupId,
@@ -247,14 +244,16 @@ export default function Room({
     if (isDesktopDocked) {
       onNavigate?.({ screen: 'room', groupId, date: isToday ? null : date });
     } else {
-      onNavigate?.({ screen: 'chat', groupId });
+      onNavigate?.({ screen: 'chat', groupId, date: isToday ? null : date });
     }
   }
 
   function handleOpenQuotedFromChat(drawingId) {
     if (unlockedItems.some((item) => String(item.drawing.id) === String(drawingId))) {
       handleOpenViewer(drawingId);
+      return true;
     }
+    return false; // From another day: the chat shows the quoted picture itself.
   }
 
   // Group error screen (e.g. NOT_GROUP_MEMBER)
@@ -331,6 +330,7 @@ export default function Room({
         meId={me?.id}
         onClose={() => onNavigate?.({ screen: 'room', groupId, date: isToday ? null : date })}
         onQuote={handleQuoteDrawing}
+        onShareChanged={() => loadFeed(date, { silent: true })}
         onChangeDrawing={(nextId) =>
           onNavigate?.({
             screen: 'viewer',
@@ -344,7 +344,7 @@ export default function Room({
   }
 
   if (subScreen === 'studio') {
-    if (!canOpenStudio) {
+    if (!studio) {
       return (
         <section className="screen" aria-label="그리기 준비 중">
           <header className="topbar">
@@ -370,9 +370,9 @@ export default function Room({
       <Studio
         me={me}
         group={group}
-        topic={feed.dailyTopic}
-        today={effectiveToday}
-        existingDrawing={myDrawing}
+        topic={studio.topic}
+        today={studio.today}
+        existingDrawing={studio.existingDrawing}
         saveDrawing={saveDrawing}
         downloadStrokes={downloadStrokes}
         downloadImage={downloadImage}
@@ -411,7 +411,7 @@ export default function Room({
               type="button"
               className="icon-btn room-chat-mobile-btn"
               aria-label="그룹 채팅"
-              onClick={() => onNavigate?.({ screen: 'chat', groupId })}
+              onClick={() => onNavigate?.({ screen: 'chat', groupId, date: isToday ? null : date })}
             >
               <MessageCircle size={21} strokeWidth={1.75} />
             </button>
@@ -441,7 +441,7 @@ export default function Room({
               <button
                 type="button"
                 className="topic-sublink"
-                onClick={() => onNavigate?.({ screen: 'vote', groupId })}
+                onClick={() => onNavigate?.({ screen: 'vote', groupId, date: isToday ? null : date })}
               >
                 내일 주제 정하기
                 <ChevronRight size={16} strokeWidth={1.75} />

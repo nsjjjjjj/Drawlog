@@ -71,6 +71,23 @@ function computeInitialTrace(img) {
   };
 }
 
+// Every layer change is one undo step, so the slider commits once, on release, not on every tick.
+function LayerOpacity({ value, onCommit }) {
+  const ref = useRef(null);
+  const commitRef = useRef(onCommit);
+  commitRef.current = onCommit;
+  useEffect(() => {
+    const input = ref.current;
+    const commit = () => commitRef.current(Number(input.value));
+    input.addEventListener('change', commit);
+    return () => input.removeEventListener('change', commit);
+  }, []);
+  useEffect(() => {
+    ref.current.value = value;
+  }, [value]);
+  return <input ref={ref} className="studio-range" type="range" min={0} max={100} defaultValue={value} aria-label="선택 레이어 불투명도" />;
+}
+
 export default function Studio({
   me,
   group,
@@ -219,7 +236,8 @@ export default function Studio({
             engine.loadDocument(doc);
             loaded = true;
           } catch {
-            // Fall back to raster image loading
+            if (cancelled) return;
+            showNotice('그린 기록을 못 불러와 완성 그림만 열었어요.');
           }
         }
         if (!loaded && existingDrawing.imagePath && typeof downloadImage === 'function') {
@@ -415,7 +433,7 @@ export default function Studio({
   function handleOpenSaveModal() {
     if (saving || engineState.phase !== 'idle') return;
     setSaveError(null);
-    setShareProcess(false);
+    setShareProcess(Boolean(existingDrawing?.shareProcess));
     setSaveOpen(true);
   }
 
@@ -884,19 +902,13 @@ export default function Studio({
                   <span>선택 레이어 불투명도</span>
                   <strong className="num">{activeLayerOpacityPct}%</strong>
                 </div>
-                <input
-                  className="studio-range"
-                  type="range"
-                  min={0}
-                  max={100}
+                <LayerOpacity
+                  key={activeLayerObj?.id}
                   value={activeLayerOpacityPct}
-                  aria-label="선택 레이어 불투명도"
-                  onChange={(event) => {
-                    const nextOp = Math.round((Number(event.target.value) / 100) * 255);
-                    if (activeLayerObj) {
-                      engineRef.current?.setLayer(activeLayerObj.id, { opacity: nextOp });
-                    }
-                  }}
+                  onCommit={(pct) =>
+                    activeLayerObj &&
+                    engineRef.current?.setLayer(activeLayerObj.id, { opacity: Math.round((pct / 100) * 255) })
+                  }
                 />
               </div>
 

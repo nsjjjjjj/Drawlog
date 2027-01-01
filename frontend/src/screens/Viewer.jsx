@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, MessageCircle, Pause, Play, RefreshCw, X } from 'lucide-react';
-import { downloadStrokes } from '#data';
+import { downloadStrokes, setShareProcess } from '#data';
 import { createPlayer, decodeDocument } from '../components/drawingCaps.js';
 import { formatTime } from '../utils.js';
 import '../styles/viewer.css';
@@ -13,7 +13,10 @@ export default function Viewer({
   onClose,
   onQuote,
   onChangeDrawing,
+  onShareChanged,
 }) {
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState('');
   const currentIndex = Math.max(
     0,
     items.findIndex((item) => String(item.drawing.id) === String(currentDrawingId)),
@@ -51,6 +54,7 @@ export default function Viewer({
 
   useEffect(() => {
     destroyPlayer();
+    setShareError('');
   }, [current?.drawing?.id, destroyPlayer]);
 
   useEffect(() => () => destroyPlayer(), [destroyPlayer]);
@@ -66,6 +70,8 @@ export default function Viewer({
 
   useEffect(() => {
     const onKeyDown = (event) => {
+      // Arrow keys on the replay slider move the slider.
+      if (event.key !== 'Escape' && event.target.matches?.('input')) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         onClose?.();
@@ -134,6 +140,19 @@ export default function Viewer({
     setProgress(val);
     if (playerRef.current) {
       playerRef.current.seek?.(val / 100);
+    }
+  }
+
+  async function handleToggleShare() {
+    setSharing(true);
+    setShareError('');
+    try {
+      await setShareProcess(current.drawing.id, !current.drawing.shareProcess);
+      await onShareChanged?.();
+    } catch (err) {
+      setShareError(err.message || '공개 설정을 바꾸지 못했어요.');
+    } finally {
+      setSharing(false);
     }
   }
 
@@ -306,6 +325,27 @@ export default function Viewer({
                   onChange={handleSeek}
                 />
               </div>
+            </div>
+          )}
+
+          {hasStrokeData && String(current.member.userId) === String(meId) && (
+            <div className="viewer-share">
+              <span role={shareError ? 'alert' : undefined}>
+                {shareError || (current.drawing.shareProcess ? '친구도 그리는 과정을 볼 수 있어요' : '그리는 과정은 나만 볼 수 있어요')}
+              </span>
+              <button
+                type="button"
+                className="switch-btn"
+                role="switch"
+                aria-checked={Boolean(current.drawing.shareProcess)}
+                aria-label="그리는 과정 공개"
+                disabled={sharing}
+                onClick={handleToggleShare}
+              >
+                <span className="switch-track">
+                  <span className="switch-knob" />
+                </span>
+              </button>
             </div>
           )}
 
