@@ -2992,3 +2992,40 @@ h2 {
     max-width: 86%;
   }
 }
+
+.modal-backdrop:has(.draw-modal) {
+  --vertical-safe: calc(env(safe-area-inset-top) + env(safe-area-inset-bottom));
+  padding: calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right))
+    calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  grid-template-columns: minmax(0, 1fr);
+}
+.draw-modal {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: calc(100dvh - 24px - var(--vertical-safe));
+}
+.draw-modal .modal-header .submit {
+  margin-left: auto;
+  width: auto;
+  white-space: nowrap;
+}
+.draw-modal .toolbar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.draw-modal .toolbar > * {
+  flex: none;
+  white-space: nowrap;
+}
+.draw-modal .canvas-viewport {
+  max-width: min(680px, calc(100dvh - 200px - var(--vertical-safe)));
+  touch-action: auto;
+}
+.canvas-viewport [role] {
+  position: absolute;
+  z-index: 6;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  background: white;
+}
