@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
-    "test": "node --test src/*.test.mjs src/drawing/*.test.mjs",
+    "test": "node --test src/*.test.mjs src/data/*.test.mjs src/drawing/*.test.mjs",
     "preview": "vite preview --host 0.0.0.0",
     "test:drawing": "playwright test"
   },

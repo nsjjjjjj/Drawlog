@@ -7,3 +7,8 @@ frontend/.npm-cache
 
 backend/build
 backend/.gradle
+
+.env*
+!.env.example
+.vercel
+node_modules/
