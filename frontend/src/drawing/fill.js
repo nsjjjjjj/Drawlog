@@ -1,10 +1,17 @@
 const side = 1024;
+export const fullRuns = () => Array.from({ length: side }, (_, row) => [row, 0, side]);
 // Four-connected scanline flood. Expand only after traversal, so edge coverage
 // never creates a path through a thin wall.
 export function flood(data, x, y, rgb, tolerance = 24) {
   const start = y * side + x;
   const [r, g, b] = data.subarray(start * 4, start * 4 + 3);
   if (parseInt(rgb.slice(1), 16) === ((r << 16) | (g << 8) | b)) return [];
+  // The first background fill is common. Compare packed pixels before
+  // allocating the connectivity map or traversing adjacent scanlines.
+  const packed = new Uint32Array(data.buffer, data.byteOffset, side * side);
+  let i = 1;
+  while (i < packed.length && packed[i] === packed[0]) i++;
+  if (i === packed.length) return fullRuns();
   const seen = new Uint8Array(side * side);
   const matches = (i) =>
     !seen[i] &&

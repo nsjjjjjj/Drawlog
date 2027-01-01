@@ -40,7 +40,6 @@ export default function DrawingModal({ auth, onAuth, groupId, existingDrawing, o
   useEffect(() => {
     engine.current.setTool({
       tool, rgb: color, width: tool === 'highlighter' ? size * 1.8 : size,
-      opacity: tool === 'highlighter' ? 82 : 255,
     });
   }, [tool, color, size, existingDrawing?.id, imageUrl, retry]);
 
@@ -77,6 +76,9 @@ export default function DrawingModal({ auth, onAuth, groupId, existingDrawing, o
         </div>
         <div className="toolbar" inert={saving ? '' : undefined}>
           <button title="펜" className={tool === 'pen' ? 'active' : ''} onClick={() => setTool('pen')}><Brush size={18} /></button>
+          {Object.entries({ pencil: '연필', marker: '마커', watercolor: '수채', fill: '채우기' }).map(([id, label]) => (
+            <button key={id} title={label} className={tool === id ? 'active' : ''} onClick={() => setTool(id)}>{label}</button>
+          ))}
           <button title="형광펜" className={tool === 'highlighter' ? 'active' : ''} onClick={() => setTool('highlighter')}><Highlighter size={18} /></button>
           <button title="지우개" className={tool === 'eraser' ? 'active' : ''} onClick={() => setTool('eraser')}><Eraser size={18} /></button>
           <button title="뒤로" disabled={!canUndo} onClick={() => engine.current.undo()}><Undo2 size={18} /></button>

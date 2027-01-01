@@ -1,4 +1,4 @@
-import { flood } from './fill.js';
+import { flood, fullRuns } from './fill.js';
 import { validateDocument, limits, encodeDocument } from './document.js';
 export { encodeDocument, decodeDocument, validateDocument } from './document.js';
 export { createPlayer } from './player.js';
@@ -90,9 +90,14 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
     if (stroke?.brush.tool === 'fill') {
       const at = pointAt(stroke.last);
       if (at) {
-        compose(scratch, h.layers);
         const { rgb, layer } = stroke.brush;
-        const runs = flood(scratch.getImageData(0, 0, 1024, 1024).data, ...at, rgb);
+        let runs;
+        if (!h.cursor && !baseImage) {
+          runs = rgb.toLowerCase() === '#ffffff' ? [] : fullRuns();
+        } else {
+          compose(scratch, h.layers);
+          runs = flood(scratch.getImageData(0, 0, 1024, 1024).data, ...at, rgb);
+        }
         if (runs.length) push({ op: 'fill', layer, rgb, runs });
       }
     }
@@ -235,7 +240,8 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
   }
   return {
     setTool(options) {
-      const next = { ...tool, ...options };
+      const next = { ...tool };
+      for (const key of Object.keys(tool)) if (Object.hasOwn(options, key)) next[key] = options[key];
       if (options.tool && options.tool !== tool.tool && options.opacity === undefined)
         next.opacity = { highlighter: 82, marker: 166, watercolor: 190 }[options.tool] ?? 255;
       validateStroke({
@@ -244,7 +250,8 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
         seed: 0,
         points: [[0, 0, 0, 0]],
       });
-      if (!(next.smoothing >= 0 && next.smoothing <= 1)) throw new RangeError('Invalid smoothing');
+      if (!Number.isFinite(next.smoothing) || next.smoothing < 0 || next.smoothing > 1)
+        throw new RangeError('Invalid smoothing');
       tool = next;
     },
     pickColor(clientX, clientY) {
