@@ -1,243 +1,339 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Bell, Plus } from 'lucide-react';
-import { request } from './apiClient.js';
-import AuthView from './AuthView.jsx';
-import GroupLobby from './Lobby.jsx';
-import GroupRoom from './GroupRoom.jsx';
-import InstallGuideModal from './InstallGuide.jsx';
-import NotificationModal from './NotificationModal.jsx';
-import ProfileMenu from './ProfileMenu.jsx';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getMe, listGroups, onSession } from '#data';
+import Login from './screens/Login.jsx';
+import Lobby from './screens/Lobby.jsx';
+import Room from './screens/Room.jsx';
+import NotificationModal from './components/NotificationModal.jsx';
+import ProfileModal from './components/ProfileModal.jsx';
+import InstallGuideModal from './components/InstallGuideModal.jsx';
+import { ErrorState, LoadingState } from './components/StateView.jsx';
 import { INSTALL_GUIDE_DISMISSED_KEY, inviteFromUrl, isStandaloneMode } from './utils.js';
 
+function parseLocation(loc = window.location) {
+  const path = loc.pathname || '/';
+  const params = new URLSearchParams(loc.search);
+  const dateParam = params.get('date');
+
+  const inviteMatch = path.match(/^\/invite\/([^/]+)/);
+  if (inviteMatch) {
+    return { screen: 'lobby', inviteCode: decodeURIComponent(inviteMatch[1]).toUpperCase() };
+  }
+
+  const groupMatch = path.match(/^\/groups\/(\d+)(?:\/(chat|vote|draw|viewer)(?:\/(\d+))?)?\/?$/);
+  if (groupMatch) {
+    const groupId = Number(groupMatch[1]);
+    const sub = groupMatch[2] || 'room';
+    const viewerId = groupMatch[3] ? Number(groupMatch[3]) : null;
+    return {
+      screen: sub === 'draw' ? 'studio' : sub,
+      groupId,
+      drawingId: viewerId,
+      date: dateParam || null,
+    };
+  }
+
+  return { screen: 'lobby', inviteCode: params.get('invite')?.toUpperCase() || '' };
+}
+
+function buildUrl(route) {
+  const params = new URLSearchParams(window.location.search);
+  params.delete('invite');
+  if (route.date) params.set('date', route.date);
+  else params.delete('date');
+
+  let path = '/';
+  if (route.groupId) {
+    if (route.screen === 'chat') path = `/groups/${route.groupId}/chat`;
+    else if (route.screen === 'vote') path = `/groups/${route.groupId}/vote`;
+    else if (route.screen === 'studio') path = `/groups/${route.groupId}/draw`;
+    else if (route.screen === 'viewer' && route.drawingId) path = `/groups/${route.groupId}/viewer/${route.drawingId}`;
+    else path = `/groups/${route.groupId}`;
+  }
+
+  const qs = params.toString();
+  return qs ? `${path}?${qs}` : path;
+}
+
 export default function App() {
-  const [auth, setAuthState] = useState(() => {
-    const raw = localStorage.getItem('drawlog.auth');
-    return raw ? JSON.parse(raw) : null;
-  });
+  const [sessionReady, setSessionReady] = useState(false);
+  const [userId, setUserId] = useState(null);
+
+  const [me, setMe] = useState(null);
+  const [meLoading, setMeLoading] = useState(false);
+  const [meError, setMeError] = useState('');
+
   const [groups, setGroups] = useState([]);
-  const [selectedGroupId, setSelectedGroupId] = useState(() => localStorage.getItem('drawlog.groupId'));
-  const [lobbyComposerOpen, setLobbyComposerOpen] = useState(() => Boolean(inviteFromUrl()));
+  const [groupsLoading, setGroupsLoading] = useState(false);
+  const [groupsError, setGroupsError] = useState('');
+
+  const [route, setRoute] = useState(() => parseLocation());
+  const [pendingInviteCode, setPendingInviteCode] = useState(() => inviteFromUrl());
+
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [authNotice, setAuthNotice] = useState('');
+  const [profileOpen, setProfileOpen] = useState(false);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
-  const [autoInstallGuideShown, setAutoInstallGuideShown] = useState(false);
+  const [autoInstallShown, setAutoInstallShown] = useState(false);
   const [standaloneMode, setStandaloneMode] = useState(() => isStandaloneMode());
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
 
+  const meReqRef = useRef(0);
+  const groupsReqRef = useRef(0);
+
+  // Drop stale service worker caches from legacy builds
   useEffect(() => {
-    // Drop stale mobile PWA caches from previous local installs.
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.getRegistrations()
-        .then((registrations) => registrations.forEach((registration) => registration.unregister()))
-        .catch(() => {});
-    }
-    if ('caches' in window) {
-      caches.keys()
-        .then((keys) => keys.forEach((key) => caches.delete(key)))
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => regs.forEach((reg) => reg.unregister()))
         .catch(() => {});
     }
   }, []);
 
+  // Track standalone PWA mode & beforeinstallprompt
   useEffect(() => {
-    const updateStandaloneMode = () => setStandaloneMode(isStandaloneMode());
+    const updateStandalone = () => setStandaloneMode(isStandaloneMode());
     const media = window.matchMedia?.('(display-mode: standalone)');
-    updateStandaloneMode();
-    media?.addEventListener?.('change', updateStandaloneMode);
-    media?.addListener?.(updateStandaloneMode);
-    return () => {
-      media?.removeEventListener?.('change', updateStandaloneMode);
-      media?.removeListener?.(updateStandaloneMode);
-    };
-  }, []);
-
-  useEffect(() => {
-    function handleBeforeInstallPrompt(event) {
+    updateStandalone();
+    media?.addEventListener?.('change', updateStandalone);
+    const onPrompt = (event) => {
       event.preventDefault();
       setDeferredInstallPrompt(event);
-    }
-
-    function handleAppInstalled() {
+    };
+    const onInstalled = () => {
       setDeferredInstallPrompt(null);
       setInstallGuideOpen(false);
       setStandaloneMode(isStandaloneMode());
-    }
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
+    };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onInstalled);
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', handleAppInstalled);
+      media?.removeEventListener?.('change', updateStandalone);
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
     };
   }, []);
 
+  // Browser back / forward
   useEffect(() => {
-    if (!auth) {
-      setAutoInstallGuideShown(false);
-      setInstallGuideOpen(false);
-    }
-  }, [auth]);
-
-  useEffect(() => {
-    if (!auth || standaloneMode || autoInstallGuideShown) return;
-    if (localStorage.getItem(INSTALL_GUIDE_DISMISSED_KEY) === 'true') return;
-    const timer = window.setTimeout(() => {
-      setAutoInstallGuideShown(true);
-      setInstallGuideOpen(true);
-    }, selectedGroupId ? 600 : 900);
-    return () => window.clearTimeout(timer);
-  }, [auth, selectedGroupId, standaloneMode, autoInstallGuideShown]);
-
-  function setAuth(nextAuth, options = {}) {
-    setAuthState(nextAuth);
-    if (nextAuth) {
-      localStorage.setItem('drawlog.auth', JSON.stringify(nextAuth));
-      setAuthNotice('');
-    } else {
-      localStorage.removeItem('drawlog.auth');
-      setAuthNotice(options.expired ? '로그인이 만료되었습니다. 다시 로그인해주세요.' : '');
-    }
-  }
-
-  useEffect(() => {
-    if (auth) return;
-    request('/auth/refresh', { method: 'POST' })
-      .then((nextAuth) => {
-        if (nextAuth) setAuth(nextAuth);
-      })
-      .catch(() => {});
+    const onPopState = () => {
+      const next = parseLocation();
+      setRoute(next);
+      if (next.inviteCode) setPendingInviteCode(next.inviteCode);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  async function loadGroups() {
-    if (!auth?.token) return;
-    const data = await request('/groups', {}, auth, setAuth);
-    setGroups(data || []);
-    if (selectedGroupId && !data?.some((group) => String(group.id) === String(selectedGroupId))) {
-      setSelectedGroupId(null);
-      localStorage.removeItem('drawlog.groupId');
+  // Subscribe to auth session
+  useEffect(() => {
+    return onSession((nextUserId) => {
+      setUserId(nextUserId);
+      setSessionReady(true);
+      if (!nextUserId) {
+        setMe(null);
+        setGroups([]);
+        setMeError('');
+        setGroupsError('');
+        setNotificationsOpen(false);
+        setProfileOpen(false);
+        setInstallGuideOpen(false);
+        setAutoInstallShown(false);
+      }
+    });
+  }, []);
+
+  const navigate = useCallback((nextRoute, { replace = false } = {}) => {
+    const targetUrl = buildUrl(nextRoute);
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (targetUrl !== currentUrl) {
+      if (replace) window.history.replaceState(nextRoute, '', targetUrl);
+      else window.history.pushState(nextRoute, '', targetUrl);
     }
-  }
+    setRoute(nextRoute);
+  }, []);
+
+  const loadMe = useCallback(async () => {
+    if (!userId) return;
+    const reqId = ++meReqRef.current;
+    setMeLoading(true);
+    setMeError('');
+    try {
+      const nextMe = await getMe();
+      if (meReqRef.current !== reqId) return;
+      setMe(nextMe);
+    } catch (err) {
+      if (meReqRef.current !== reqId) return;
+      setMeError(err.message || '내 정보를 불러오지 못했어요.');
+    } finally {
+      if (meReqRef.current === reqId) setMeLoading(false);
+    }
+  }, [userId]);
+
+  const loadGroups = useCallback(async () => {
+    if (!userId) return;
+    const reqId = ++groupsReqRef.current;
+    setGroupsLoading(true);
+    setGroupsError('');
+    try {
+      const nextGroups = await listGroups();
+      if (groupsReqRef.current !== reqId) return;
+      setGroups(nextGroups || []);
+    } catch (err) {
+      if (groupsReqRef.current !== reqId) return;
+      setGroupsError(err.message || '그룹 목록을 불러오지 못했어요.');
+    } finally {
+      if (groupsReqRef.current === reqId) setGroupsLoading(false);
+    }
+  }, [userId]);
 
   useEffect(() => {
-    loadGroups().catch(() => setGroups([]));
-  }, [auth?.token]);
+    if (!userId) return;
+    loadMe();
+    loadGroups();
+  }, [userId, loadMe, loadGroups]);
 
-  function selectGroup(groupId) {
-    setSelectedGroupId(String(groupId));
-    localStorage.setItem('drawlog.groupId', String(groupId));
-  }
-
-  async function logout() {
-    try {
-      await request('/auth/logout', { method: 'POST' }, auth, setAuth);
-    } finally {
-      clearSession();
+  // If user arrives via /invite/{code} and signs in, ensure lobby route stays active until consumed
+  useEffect(() => {
+    if (userId && pendingInviteCode && route.screen !== 'lobby') {
+      navigate({ screen: 'lobby' }, { replace: true });
     }
-  }
+  }, [userId, pendingInviteCode, route.screen, navigate]);
 
-  function clearSession() {
-    setAuth(null);
-    setSelectedGroupId(null);
-    localStorage.removeItem('drawlog.groupId');
-  }
+  // Auto-show install guide once when appropriate (never on login or invite modal)
+  useEffect(() => {
+    if (!userId || !me || standaloneMode || autoInstallShown || pendingInviteCode) return undefined;
+    if (localStorage.getItem(INSTALL_GUIDE_DISMISSED_KEY) === 'true') return undefined;
+    // Skip auto-popup in mock automated test URLs so flows aren't blocked unexpectedly
+    const qs = new URLSearchParams(window.location.search);
+    if (qs.has('as') || qs.has('fail')) return undefined;
+    const timer = setTimeout(() => {
+      setAutoInstallShown(true);
+      setInstallGuideOpen(true);
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [userId, me, standaloneMode, autoInstallShown, pendingInviteCode]);
 
-  function closeInstallGuide() {
-    setInstallGuideOpen(false);
-  }
+  const selectedGroup = useMemo(
+    () => groups.find((g) => String(g.id) === String(route.groupId)) || null,
+    [groups, route.groupId],
+  );
 
-  function dismissInstallGuide() {
-    localStorage.setItem(INSTALL_GUIDE_DISMISSED_KEY, 'true');
-    setInstallGuideOpen(false);
-  }
-
-  function openInstallGuide() {
-    setInstallGuideOpen(true);
-  }
-
-  async function installPwa() {
+  async function handleInstallPwa() {
     const promptEvent = deferredInstallPrompt;
     if (!promptEvent?.prompt) return;
     try {
       await promptEvent.prompt();
       await promptEvent.userChoice;
     } catch {
-      // Browser install prompts can fail silently when unavailable.
+      // Browser prompt unavailable
     } finally {
       setDeferredInstallPrompt(null);
       setInstallGuideOpen(false);
     }
   }
 
-  const selectedGroup = useMemo(
-    () => groups.find((group) => String(group.id) === String(selectedGroupId)),
-    [groups, selectedGroupId],
-  );
-  const installGuideModal = installGuideOpen ? (
-    <InstallGuideModal
-      hasPrompt={Boolean(deferredInstallPrompt)}
-      onInstall={installPwa}
-      onClose={closeInstallGuide}
-      onDismiss={dismissInstallGuide}
-    />
-  ) : null;
+  function handleConsumeInvite() {
+    setPendingInviteCode('');
+    if (window.location.pathname.startsWith('/invite/')) {
+      navigate({ screen: 'lobby' }, { replace: true });
+    }
+  }
 
-  if (!auth) return <AuthView onAuth={setAuth} notice={authNotice} />;
-
-  if (!selectedGroup) {
+  if (!sessionReady) {
     return (
-      <>
-        <main className="app-shell lobby-shell">
-          <header className="topbar">
-            <div>
-              <p className="brand-word">DRAWLOG</p>
-            </div>
-            <div className="lobby-actions">
-              <button title="그룹 만들기" onClick={() => setLobbyComposerOpen(true)}><Plus size={28} /></button>
-              <button title="알림" onClick={() => setNotificationsOpen(true)}><Bell size={25} /></button>
-              <ProfileMenu
-                auth={auth}
-                onAuth={setAuth}
-                onLogout={logout}
-                onProfileUpdated={loadGroups}
-                onAccountDeleted={clearSession}
-                onOpenInstallGuide={openInstallGuide}
-                standaloneMode={standaloneMode}
-              />
-            </div>
-          </header>
-          <GroupLobby
-            auth={auth}
-            onAuth={setAuth}
-            groups={groups}
-            onRefresh={loadGroups}
-            onSelect={selectGroup}
-            composerOpen={lobbyComposerOpen}
-            onCloseComposer={() => setLobbyComposerOpen(false)}
-          />
-          {notificationsOpen && <NotificationModal auth={auth} onAuth={setAuth} onClose={() => setNotificationsOpen(false)} />}
-        </main>
-        {installGuideModal}
-      </>
+      <main className="screen" style={{ justifyContent: 'center' }}>
+        <LoadingState label="Drawlog 시작하는 중…" />
+      </main>
     );
   }
 
+  if (!userId) {
+    return <Login inviteCode={pendingInviteCode} />;
+  }
+
+  if (meLoading && !me) {
+    return (
+      <main className="screen" style={{ justifyContent: 'center' }}>
+        <LoadingState label="내 정보를 불러오는 중…" />
+      </main>
+    );
+  }
+
+  if (meError && !me) {
+    return (
+      <main className="screen" style={{ justifyContent: 'center' }}>
+        <ErrorState message={meError} onRetry={() => { loadMe(); loadGroups(); }} />
+      </main>
+    );
+  }
+
+  const inGroup = Boolean(route.groupId && route.screen !== 'lobby');
+
   return (
     <>
-      <GroupRoom
-        auth={auth}
-        onAuth={setAuth}
-        group={selectedGroup}
-        onBack={() => {
-          setSelectedGroupId(null);
-          localStorage.removeItem('drawlog.groupId');
-        }}
-        onRefreshGroups={loadGroups}
-        onLeftGroup={async () => {
-          setSelectedGroupId(null);
-          localStorage.removeItem('drawlog.groupId');
-          await loadGroups();
+      {inGroup ? (
+        <Room
+          groupId={route.groupId}
+          initialGroup={selectedGroup}
+          me={me}
+          subScreen={route.screen}
+          viewerDrawingId={route.drawingId}
+          routeDate={route.date}
+          onNavigate={navigate}
+          onBackToLobby={() => navigate({ screen: 'lobby' })}
+          onGroupsChanged={loadGroups}
+        />
+      ) : (
+        <Lobby
+          me={me}
+          groups={groups}
+          loading={groupsLoading}
+          error={groupsError}
+          pendingInviteCode={pendingInviteCode}
+          onRetry={loadGroups}
+          onSelectGroup={(groupId) => navigate({ screen: 'room', groupId })}
+          onGroupsChanged={loadGroups}
+          onOpenNotifications={() => setNotificationsOpen(true)}
+          onOpenProfile={() => setProfileOpen(true)}
+          onConsumeInvite={handleConsumeInvite}
+        />
+      )}
+
+      <NotificationModal
+        open={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+        onUnreadChanged={loadMe}
+        onNavigateNotification={(item) => {
+          if (!item?.groupId) return;
+          if (item.targetType === 'CHAT') {
+            navigate({ screen: 'chat', groupId: item.groupId });
+          } else {
+            navigate({ screen: 'room', groupId: item.groupId });
+          }
         }}
       />
-      {installGuideModal}
+
+      <ProfileModal
+        open={profileOpen}
+        me={me}
+        standaloneMode={standaloneMode}
+        onClose={() => setProfileOpen(false)}
+        onOpenInstallGuide={() => setInstallGuideOpen(true)}
+        onProfileChanged={async () => {
+          await Promise.all([loadMe(), loadGroups()]);
+        }}
+      />
+
+      <InstallGuideModal
+        open={installGuideOpen}
+        hasPrompt={Boolean(deferredInstallPrompt)}
+        onInstall={handleInstallPwa}
+        onClose={() => setInstallGuideOpen(false)}
+        onDismiss={() => {
+          localStorage.setItem(INSTALL_GUIDE_DISMISSED_KEY, 'true');
+          setInstallGuideOpen(false);
+        }}
+      />
     </>
   );
 }

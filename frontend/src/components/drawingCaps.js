@@ -5,17 +5,21 @@ import * as drawingModule from '../drawing/index.js';
 const draftModules = import.meta.glob('../drawing/drafts.js', { eager: true });
 const draftModule = Object.values(draftModules)[0] ?? null;
 
+function optionalFn(mod, name) {
+  return mod && typeof mod[name] === 'function' ? mod[name] : null;
+}
+
 export const createDrawingEngine = drawingModule.createDrawingEngine;
-export const createPlayer = drawingModule.createPlayer ?? null;
-export const encodeDocument = drawingModule.encodeDocument ?? null;
-export const decodeDocument = drawingModule.decodeDocument ?? null;
+export const createPlayer = optionalFn(drawingModule, 'createPlayer');
+export const encodeDocument = optionalFn(drawingModule, 'encodeDocument');
+export const decodeDocument = optionalFn(drawingModule, 'decodeDocument');
 
 export const drafts = draftModule
   ? {
-      save: draftModule.save,
-      load: draftModule.load,
-      remove: draftModule.remove,
-      clearUser: draftModule.clearUser,
-      flush: draftModule.flush,
+      save: optionalFn(draftModule, 'save'),
+      load: optionalFn(draftModule, 'load'),
+      remove: optionalFn(draftModule, 'remove'),
+      clearUser: optionalFn(draftModule, 'clearUser'),
+      flush: optionalFn(draftModule, 'flush'),
     }
   : null;

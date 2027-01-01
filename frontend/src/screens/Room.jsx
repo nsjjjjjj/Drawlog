@@ -8,7 +8,15 @@ import {
   Pencil,
   UserPlus,
 } from 'lucide-react';
-import { getFeed, getFeedDates, getGroup, watchGroup } from '#data';
+import {
+  downloadImage,
+  downloadStrokes,
+  getFeed,
+  getFeedDates,
+  getGroup,
+  saveDrawing,
+  watchGroup,
+} from '#data';
 import Avatar from '../components/Avatar.jsx';
 import DateNavigator from '../components/DateNavigator.jsx';
 import GroupMenuModal from '../components/GroupMenuModal.jsx';
@@ -365,6 +373,9 @@ export default function Room({
         topic={feed.dailyTopic}
         today={effectiveToday}
         existingDrawing={myDrawing}
+        saveDrawing={saveDrawing}
+        downloadStrokes={downloadStrokes}
+        downloadImage={downloadImage}
         onClose={() => onNavigate?.({ screen: 'room', groupId })}
         onSaved={async () => {
           await Promise.all([loadFeed(effectiveToday, { silent: false }), loadDates(), onGroupsChanged?.()]);

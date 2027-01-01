@@ -1,10 +1,18 @@
 import { createDrawingEngine } from '../src/drawing/index.js';
 if (location.search === '?modal') {
-  await import('../src/styles.css');
+  await import('../src/styles/tokens.css');
   const { createRoot } = await import('react-dom/client');
-  const { default: Modal } = await import('../src/DrawingModal.jsx');
+  const { default: Studio } = await import('../src/screens/Studio.jsx');
   createRoot(document.body.appendChild(document.createElement('main'))).render(
-    <Modal groupId={1} onClose={() => {}} onSaved={() => {}} />,
+    <Studio
+      me={{ id: 'u0', nickname: '테스트' }}
+      group={{ id: 1, name: '테스트 그룹' }}
+      topic={{ id: 1, text: '비 오는 날의 고양이' }}
+      today="2027-01-10"
+      undoTitle="뒤로"
+      onClose={() => {}}
+      onSaved={() => {}}
+    />,
   );
 } else {
   const c = document.body.appendChild(document.createElement('canvas'));
