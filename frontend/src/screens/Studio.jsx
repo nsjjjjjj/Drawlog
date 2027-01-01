@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -45,17 +45,31 @@ const SWATCHES = [
 ];
 
 const TOOLS = [
-  { id: 'pen', label: '펜', icon: PenTool },
-  { id: 'pencil', label: '연필', icon: Pencil },
-  { id: 'marker', label: '마커', icon: Brush },
-  { id: 'watercolor', label: '수채', icon: Droplet },
-  { id: 'highlighter', label: '형광펜', icon: Highlighter },
-  { id: 'eraser', label: '지우개', icon: Eraser },
-  { id: 'fill', label: '채우기', icon: PaintBucket },
-  { id: 'eyedropper', label: '스포이드', icon: Pipette },
+  { id: 'pen', label: '펜', icon: PenTool, defaultOpacity: 100 },
+  { id: 'pencil', label: '연필', icon: Pencil, defaultOpacity: 100 },
+  { id: 'marker', label: '마커', icon: Brush, defaultOpacity: 65 },
+  { id: 'watercolor', label: '수채', icon: Droplet, defaultOpacity: 75 },
+  { id: 'highlighter', label: '형광펜', icon: Highlighter, defaultOpacity: 32 },
+  { id: 'eraser', label: '지우개', icon: Eraser, defaultOpacity: 100 },
+  { id: 'fill', label: '채우기', icon: PaintBucket, defaultOpacity: 100 },
+  { id: 'eyedropper', label: '스포이드', icon: Pipette, defaultOpacity: 100 },
 ];
 
 const DEFAULT_TRACE = { visible: true, x: 0, y: 0, scale: 1, opacity: 0.38 };
+
+function computeInitialTrace(img) {
+  const nw = img?.naturalWidth || img?.width || 1024;
+  const nh = img?.naturalHeight || img?.height || 1024;
+  const fit = Math.min(1024 / nw, 1024 / nh);
+  return {
+    visible: true,
+    x: Math.round((1024 - nw * fit) / 2),
+    y: Math.round((1024 - nh * fit) / 2),
+    scale: 1,
+    opacity: 0.38,
+    fitScale: fit,
+  };
+}
 
 export default function Studio({
   me,
@@ -72,11 +86,13 @@ export default function Studio({
 }) {
   const canvasRef = useRef(null);
   const engineRef = useRef(null);
+  const baseBlobRef = useRef(null);
   const traceFileRef = useRef(null);
   const traceImageRef = useRef(null);
   const traceDragRef = useRef(null);
   const noticeTimerRef = useRef(null);
   const lastDrawToolRef = useRef('pen');
+  const hydratedRef = useRef(false);
 
   const [engineState, setEngineState] = useState({
     phase: existingDrawing ? 'loading' : 'idle',
@@ -107,16 +123,24 @@ export default function Studio({
 
   // Reference photo (trace)
   const [hasRefImage, setHasRefImage] = useState(false);
-  const [trace, setTrace] = useState(DEFAULT_TRACE);
+  const [trace, setTrace] = useState({ ...DEFAULT_TRACE, fitScale: 1 });
 
   // Save & close dialogs
   const [saveOpen, setSaveOpen] = useState(false);
   const [shareProcess, setShareProcess] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState(null); // { code, message }
+  const [saveError, setSaveError] = useState(null);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
 
-  const draftKey = me && group && today ? `${me.id}:${group.id}:${today}` : null;
+  const draftKey = useMemo(() => {
+    const uid = me?.id;
+    const gid = Number(group?.id);
+    const tid = Number(topic?.id);
+    if (typeof uid === 'string' && uid.length > 0 && Number.isSafeInteger(gid) && Number.isSafeInteger(tid)) {
+      return { userId: uid, groupId: gid, topicId: tid };
+    }
+    return null;
+  }, [me?.id, group?.id, topic?.id]);
 
   const showNotice = useCallback((msg) => {
     setFloatingNotice(msg);
@@ -135,12 +159,15 @@ export default function Studio({
     };
   }, []);
 
-  // Create engine & load existing drawing or draft
+  // Create engine & hydrate from draft or existing drawing
   useEffect(() => {
     const surface = canvasRef.current;
     if (!surface) return undefined;
 
     let cancelled = false;
+    hydratedRef.current = false;
+    baseBlobRef.current = null;
+
     const engine = createDrawingEngine({
       surface,
       onState: (next) => {
@@ -151,9 +178,39 @@ export default function Studio({
     setLoadError('');
 
     async function hydrate() {
+      // 1. Check local draft first if revision matches current server revision
+      if (draftKey && typeof drafts?.load === 'function') {
+        try {
+          const savedDraft = await drafts.load(draftKey);
+          if (cancelled) return;
+          const expectedRevision = existingDrawing?.revision ?? null;
+          if (savedDraft?.document && (savedDraft.revision ?? null) === expectedRevision) {
+            if (savedDraft.document.base) {
+              if (savedDraft.base instanceof Blob) {
+                baseBlobRef.current = savedDraft.base;
+                await engine.loadImage(savedDraft.base);
+                if (cancelled) return;
+                engine.loadDocument(savedDraft.document);
+                hydratedRef.current = true;
+                showNotice('임시 저장한 그림을 불러왔어요.');
+                return;
+              }
+            } else if (savedDraft.document.ops?.length > 0) {
+              engine.loadDocument(savedDraft.document);
+              hydratedRef.current = true;
+              showNotice('임시 저장한 그림을 불러왔어요.');
+              return;
+            }
+          }
+        } catch {
+          // Ignore corrupt/inaccessible IndexedDB draft and fall through
+        }
+      }
+
+      // 2. Otherwise hydrate existing server drawing
       if (existingDrawing) {
         let loaded = false;
-        if (existingDrawing.strokePath && typeof decodeDocument === 'function') {
+        if (existingDrawing.strokePath && typeof downloadStrokes === 'function' && typeof decodeDocument === 'function') {
           try {
             const gz = await downloadStrokes(existingDrawing.strokePath);
             if (cancelled) return;
@@ -162,13 +219,14 @@ export default function Studio({
             engine.loadDocument(doc);
             loaded = true;
           } catch {
-            // Fall back to image loading per contract
+            // Fall back to raster image loading
           }
         }
-        if (!loaded && existingDrawing.imagePath) {
+        if (!loaded && existingDrawing.imagePath && typeof downloadImage === 'function') {
           try {
             const blob = await downloadImage(existingDrawing.imagePath);
             if (cancelled) return;
+            baseBlobRef.current = blob;
             await engine.loadImage(blob);
           } catch (err) {
             if (!cancelled) {
@@ -176,36 +234,28 @@ export default function Studio({
             }
           }
         }
-      } else if (draftKey && typeof drafts?.load === 'function') {
-        try {
-          const savedDraft = await drafts.load(draftKey);
-          if (!cancelled && savedDraft) {
-            engine.loadDocument(savedDraft);
-            showNotice('임시 저장한 그림을 불러왔어요.');
-          }
-        } catch {
-          // Ignore unreadable draft
-        }
       }
+
+      hydratedRef.current = true;
     }
 
     hydrate();
 
     return () => {
       cancelled = true;
-      drafts?.flush?.();
+      drafts?.flush?.().catch(() => {});
       engineRef.current = null;
       engine.destroy();
     };
-  }, [existingDrawing?.id, existingDrawing?.revision, reloadNonce]);
+  }, [existingDrawing?.id, existingDrawing?.revision, draftKey, reloadNonce]);
 
   // Flush drafts on pagehide / hidden visibility
   useEffect(() => {
     const onFlush = () => {
-      drafts?.flush?.();
+      drafts?.flush?.().catch(() => {});
     };
     const onVis = () => {
-      if (document.hidden) drafts?.flush?.();
+      if (document.hidden) drafts?.flush?.().catch(() => {});
     };
     window.addEventListener('pagehide', onFlush);
     document.addEventListener('visibilitychange', onVis);
@@ -215,30 +265,31 @@ export default function Studio({
     };
   }, []);
 
-  // Auto-save draft when dirty & idle (when Stage 3 drafts module is present)
+  // Auto-save draft whenever canvas becomes dirty and idle
   useEffect(() => {
-    if (!draftKey || !engineState.dirty || engineState.phase !== 'idle') return undefined;
-    if (typeof drafts?.save !== 'function') return undefined;
-    const timer = setTimeout(() => {
-      const eng = engineRef.current;
-      if (!eng) return;
-      try {
-        drafts.save(draftKey, eng.toDocument());
-      } catch {
-        // Ignore draft save failure
-      }
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [draftKey, engineState.dirty, engineState.phase, engineState.canUndo, engineState.layers]);
+    if (!hydratedRef.current || !draftKey || !engineState.dirty || engineState.phase !== 'idle') return;
+    if (typeof drafts?.save !== 'function') return;
+    const eng = engineRef.current;
+    if (!eng) return;
+    try {
+      const doc = eng.toDocument();
+      drafts
+        .save(draftKey, {
+          document: doc,
+          base: doc.base ? baseBlobRef.current : undefined,
+          revision: existingDrawing?.revision ?? null,
+        })
+        .catch(() => {});
+    } catch {
+      // Ignore transient draft save errors
+    }
+  }, [draftKey, existingDrawing?.revision, engineState.dirty, engineState.phase, engineState.canUndo, engineState.canRedo, engineState.layers]);
 
   // Sync tool configuration to engine
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || tool === 'eyedropper') return;
-    const effectiveOpacity =
-      tool === 'highlighter' && opacityPct === 100
-        ? 82
-        : Math.max(1, Math.min(255, Math.round((opacityPct / 100) * 255)));
+    const effectiveOpacity = Math.max(1, Math.min(255, Math.round((opacityPct / 100) * 255)));
     try {
       engine.setTool({
         tool,
@@ -250,11 +301,11 @@ export default function Studio({
       });
     } catch {
       const label = TOOLS.find((t) => t.id === tool)?.label || tool;
-      showNotice(`${label} 도구는 엔진 업데이트 후 사용할 수 있어요.`);
+      showNotice(`${label} 도구를 적용하지 못했어요.`);
     }
   }, [tool, color, width, opacityPct, smoothingPct, reloadNonce, showNotice]);
 
-  // Sync reference image to engine when setReference is available
+  // Sync reference image to engine
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || typeof engine.setReference !== 'function') return;
@@ -262,7 +313,7 @@ export default function Studio({
     engine.setReference(img, {
       x: trace.x,
       y: trace.y,
-      scale: trace.scale,
+      scale: trace.scale * (trace.fitScale || 1),
       opacity: trace.opacity,
     });
   }, [hasRefImage, trace, reloadNonce]);
@@ -270,8 +321,10 @@ export default function Studio({
   function handleSelectTool(nextId) {
     if (nextId !== 'eyedropper') {
       lastDrawToolRef.current = nextId;
-    } else if (typeof engineRef.current?.pickColor !== 'function') {
-      showNotice('스포이드 기능은 엔진 업데이트 후 사용할 수 있어요.');
+      const meta = TOOLS.find((t) => t.id === nextId);
+      if (meta && nextId !== tool) {
+        setOpacityPct(meta.defaultOpacity);
+      }
     }
     setTool(nextId);
   }
@@ -279,11 +332,6 @@ export default function Studio({
   function handleEyedropperPick(event) {
     const engine = engineRef.current;
     if (!engine) return;
-    if (typeof engine.pickColor !== 'function') {
-      showNotice('스포이드 기능은 엔진 업데이트 후 사용할 수 있어요.');
-      setTool(lastDrawToolRef.current);
-      return;
-    }
     try {
       const picked = engine.pickColor(event.clientX, event.clientY);
       if (picked && /^#[\da-f]{6}$/i.test(picked)) {
@@ -307,10 +355,7 @@ export default function Studio({
       URL.revokeObjectURL(url);
       traceImageRef.current = img;
       setHasRefImage(true);
-      setTrace({ ...DEFAULT_TRACE });
-      if (typeof engineRef.current?.setReference !== 'function') {
-        showNotice('사진 대고 그리기 엔진 기능 준비 중이에요.');
-      }
+      setTrace(computeInitialTrace(img));
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
@@ -322,7 +367,7 @@ export default function Studio({
   function handleRemoveTrace() {
     traceImageRef.current = null;
     setHasRefImage(false);
-    setTrace(DEFAULT_TRACE);
+    setTrace({ ...DEFAULT_TRACE, fitScale: 1 });
     engineRef.current?.setReference?.(null, DEFAULT_TRACE);
   }
 
@@ -402,7 +447,13 @@ export default function Studio({
       const image = await engine.toBlob();
       let strokes = null;
       if (engineState.exportable && typeof encodeDocument === 'function') {
-        strokes = await encodeDocument(engine.toDocument());
+        try {
+          strokes = await encodeDocument(engine.toDocument());
+        } catch (err) {
+          // If gzip exceeds 768 KiB limit, save image only per contract
+          if (!(err instanceof RangeError)) throw err;
+          strokes = null;
+        }
       }
       await saveDrawing({
         userId: me?.id,
@@ -413,7 +464,7 @@ export default function Studio({
         shareProcess: Boolean(shareProcess && strokes),
         revision: existingDrawing?.revision ?? null,
       });
-      if (draftKey) await drafts?.remove?.(draftKey);
+      if (draftKey) await drafts?.remove?.(draftKey).catch(() => {});
       setSaveOpen(false);
       await onSaved?.();
     } catch (err) {
@@ -436,9 +487,7 @@ export default function Studio({
   const activeLayerObj = layers.find((l) => l.id === engineState.activeLayer) || layers[layers.length - 1];
   const activeLayerOpacityPct = Math.round(((activeLayerObj?.opacity ?? 255) / 255) * 100);
   const canShareProcess = Boolean(engineState.exportable && typeof encodeDocument === 'function');
-  const setRefSupported = typeof engineRef.current?.setReference === 'function';
 
-  // Sync portrait shared slider config
   const portraitSlider =
     activeParam === 'size'
       ? { min: 1, max: 64, value: width, onChange: (v) => setWidth(Number(v)) }
@@ -452,7 +501,7 @@ export default function Studio({
       aria-label="그리기 스튜디오"
     >
       <div className="draw-studio">
-        {/* Always-visible Top Bar (Portrait top, Desktop top, Landscape top-right) */}
+        {/* Always-visible Top Bar */}
         <header className="draw-topbar">
           <div className="draw-top-left">
             <button
@@ -572,7 +621,6 @@ export default function Studio({
         <div className="draw-dock">
           {panelMode === 'none' && (
             <div className="draw-right-panel">
-              {/* Utility chips */}
               <div className="draw-utils">
                 <button
                   type="button"
@@ -613,7 +661,6 @@ export default function Studio({
                 </button>
               </div>
 
-              {/* Colors & brush parameters */}
               <div className="draw-params">
                 <div className="color-row" role="group" aria-label="색상 선택">
                   <label className="swatch-wheel-label" aria-label="색상 직접 고르기">
@@ -779,7 +826,7 @@ export default function Studio({
                       >
                         <strong>레이어 {layer.id}</strong>
                         <span className="num">
-                          {isActive ? `선택됨 · 불투명도 ${pct}%` : `불투명도 ${pct}%`}
+                          {isActive ? `선택 · ${pct}%` : `${pct}%`}
                         </span>
                       </button>
 
@@ -856,12 +903,12 @@ export default function Studio({
               <div className="sheet-footer">
                 <button
                   type="button"
-                  className="btn-subtle"
+                  className="btn-subtle layer-add-btn"
                   disabled={layers.length >= 3}
                   onClick={() => engineRef.current?.addLayer()}
                 >
                   <Plus size={16} strokeWidth={1.75} />
-                  {layers.length >= 3 ? '레이어 최대 (3/3)' : `레이어 추가 (${layers.length}/3)`}
+                  {layers.length >= 3 ? '최대 (3/3)' : `추가 (${layers.length}/3)`}
                 </button>
                 <button
                   type="button"
@@ -903,6 +950,7 @@ export default function Studio({
                 ref={traceFileRef}
                 type="file"
                 accept="image/*"
+                aria-label="참고 사진 파일 선택"
                 onChange={handleTraceFile}
                 hidden
               />
@@ -982,7 +1030,12 @@ export default function Studio({
                     <button
                       type="button"
                       className="btn-subtle"
-                      onClick={() => setTrace((prev) => ({ ...DEFAULT_TRACE, visible: prev.visible }))}
+                      onClick={() =>
+                        setTrace((prev) => ({
+                          ...computeInitialTrace(traceImageRef.current),
+                          visible: prev.visible,
+                        }))
+                      }
                     >
                       위치 초기화
                     </button>
@@ -1004,12 +1057,6 @@ export default function Studio({
                 </>
               )}
 
-              {!setRefSupported && (
-                <div className="inline-alert neutral">
-                  <span>참고 사진 표시 엔진 연결 대기 중입니다.</span>
-                </div>
-              )}
-
               <div className="trace-note">
                 <Info size={16} strokeWidth={1.75} style={{ flexShrink: 0 }} />
                 <span>참고 사진은 그릴 때만 보이며 저장할 때 포함되지 않아요.</span>
@@ -1027,13 +1074,8 @@ export default function Studio({
             </aside>
           )}
 
-          {/* 8 Drawing Tools Strip (always visible on desktop/landscape; visible in portrait when no subpanel) */}
-          <div
-            className="tool-strip"
-            role="toolbar"
-            aria-label="그리기 도구"
-            style={panelMode !== 'none' ? undefined : undefined}
-          >
+          {/* 8 Drawing Tools Strip */}
+          <div className="tool-strip" role="toolbar" aria-label="그리기 도구">
             {TOOLS.map(({ id, label, icon: Icon }) => {
               const active = tool === id;
               return (
@@ -1119,11 +1161,7 @@ export default function Studio({
 
         {!canShareProcess && (
           <div className="inline-alert neutral">
-            <span>
-              {!engineState.exportable
-                ? '이미지를 불러왔거나 획 수가 많아 완성 그림만 저장돼요.'
-                : '과정 기록 인코더가 준비되면 그리는 과정도 함께 공개할 수 있어요.'}
-            </span>
+            <span>이미지를 불러왔거나 획 수가 많아 완성 그림만 저장돼요.</span>
           </div>
         )}
 
@@ -1142,7 +1180,8 @@ export default function Studio({
         confirmLabel="닫기"
         cancelLabel="계속 그리기"
         danger
-        onConfirm={() => {
+        onConfirm={async () => {
+          if (draftKey) await drafts?.remove?.(draftKey).catch(() => {});
           setDiscardConfirmOpen(false);
           onClose?.();
         }}

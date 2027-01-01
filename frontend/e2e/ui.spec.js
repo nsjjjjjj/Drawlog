@@ -10,11 +10,13 @@ async function assertNoHorizontalOverflow(page) {
   );
 }
 
-async function assertMinTouchTargets(page, selector = 'button:visible') {
+async function assertMinTouchTargets(page, selector = 'button') {
   const violations = await page.evaluate((sel) => {
     const els = [...document.querySelectorAll(sel)];
     const bad = [];
     for (const el of els) {
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
       if (rect.width < 43.5 || rect.height < 43.5) {
@@ -136,7 +138,7 @@ test.describe('Locked -> Draw -> Save -> Unlock & Date Selection', () => {
     // Layers panel uses numbered names only ("레이어 1", "레이어 2")
     await page.getByRole('button', { name: /레이어/ }).click();
     await expect(page.getByText('레이어 1')).toBeVisible();
-    await page.getByRole('button', { name: /레이어 추가/ }).click();
+    await page.getByRole('button', { name: /추가/ }).click();
     await expect(page.getByText('레이어 2')).toBeVisible();
     await page.getByRole('button', { name: '완료' }).click();
 
@@ -160,6 +162,221 @@ test.describe('Locked -> Draw -> Save -> Unlock & Date Selection', () => {
     await expect(page.getByRole('button', { name: '하늘의 그림 크게 보기' })).toBeVisible();
     await expect(page.getByRole('button', { name: '성준의 그림 크게 보기' })).toBeVisible();
     await expect(page.getByRole('button', { name: '내 그림 수정하기' })).toBeVisible();
+  });
+});
+
+test.describe('Stage 3 Studio & Viewer Integration', () => {
+  test('all brushes, fill, eyedropper pickColor, and layers', async ({ page }) => {
+    await page.goto('/groups/1/draw?as=locked');
+    const canvas = page.locator('canvas[aria-label="그리기 캔버스"]');
+    await expect(canvas).toBeVisible();
+    const box = await canvas.boundingBox();
+
+    const drawHorizontal = async (yFrac) => {
+      await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * yFrac);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * yFrac, { steps: 5 });
+      await page.mouse.up();
+    };
+
+    // Draw with Cobalt Blue pen first so eyedropper can sample it
+    await page.getByRole('button', { name: '코발트 블루' }).click();
+    await drawHorizontal(0.15);
+
+    // Pencil, Marker, Watercolor, Highlighter, Eraser
+    for (const [toolName, y] of [
+      ['연필', 0.28],
+      ['마커', 0.4],
+      ['수채', 0.52],
+      ['형광펜', 0.64],
+      ['지우개', 0.64],
+    ]) {
+      await page.getByRole('button', { name: toolName, exact: true }).click();
+      await drawHorizontal(y);
+    }
+
+    // Fill tool on lower area with warm yellow
+    await page.getByRole('button', { name: '따뜻한 노랑' }).click();
+    await page.getByRole('button', { name: '채우기', exact: true }).click();
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.85);
+
+    // Verify yellow pixel filled at bottom center
+    const filledPixel = await page.evaluate(() => {
+      const c = document.querySelector('canvas[aria-label="그리기 캔버스"]');
+      const d = c.getContext('2d').getImageData(Math.floor(c.width * 0.5), Math.floor(c.height * 0.85), 1, 1).data;
+      return [d[0], d[1], d[2]];
+    });
+    expect(filledPixel[0]).toBeGreaterThan(220);
+    expect(filledPixel[1]).toBeGreaterThan(160);
+    expect(filledPixel[2]).toBeLessThan(80);
+
+    // Eyedropper samples the Cobalt Blue line at y=0.15
+    await page.getByRole('button', { name: '스포이드', exact: true }).click();
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.15);
+    await expect(page.getByRole('button', { name: '코발트 블루' })).toHaveAttribute('aria-pressed', 'true');
+
+    // Layers: add up to 3, reorder, toggle visibility, delete
+    await page.getByRole('button', { name: /레이어/ }).click();
+    await page.getByRole('button', { name: /추가/ }).click();
+    await page.getByRole('button', { name: /추가/ }).click();
+    await expect(page.getByRole('button', { name: /최대/ })).toBeDisabled();
+    await page.getByRole('button', { name: '레이어 3 아래로 이동' }).click();
+    await page.getByRole('button', { name: '레이어 3 표시 전환' }).click();
+    await page.getByRole('button', { name: '레이어 3 삭제' }).click();
+    await expect(page.getByText('2 / 3 · 최대 3개')).toBeVisible();
+  });
+
+  test('reference photo setReference, drag to move, hide, and remove', async ({ page }) => {
+    await page.goto('/groups/1/draw?as=locked');
+    const canvas = page.locator('canvas[aria-label="그리기 캔버스"]');
+    await expect(canvas).toBeVisible();
+
+    const readCenter = () =>
+      page.evaluate(() => {
+        const c = document.querySelector('canvas[aria-label="그리기 캔버스"]');
+        const d = c.getContext('2d').getImageData(Math.floor(c.width * 0.5), Math.floor(c.height * 0.5), 1, 1).data;
+        return [d[0], d[1], d[2]];
+      });
+
+    // Starts pure white
+    expect(await readCenter()).toEqual([255, 255, 255]);
+
+    await page.getByRole('button', { name: /사진/ }).click();
+    // 1x1 solid red PNG buffer
+    const redPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    await page.locator('input[aria-label="참고 사진 파일 선택"]').setInputFiles({
+      name: 'ref.png',
+      mimeType: 'image/png',
+      buffer: redPng,
+    });
+
+    await expect(page.getByRole('switch', { name: '참고 사진 표시' })).toHaveAttribute('aria-checked', 'true');
+    // Reference photo tints the white canvas (green channel drops below 230 from 255)
+    await expect.poll(async () => (await readCenter())[1]).toBeLessThan(230);
+
+    // Drag photo on canvas to the right -> left edge becomes white again
+    const overlay = page.locator('.canvas-overlay-layer.trace-drag');
+    const box = await overlay.boundingBox();
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.5, { steps: 4 });
+    await page.mouse.up();
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const c = document.querySelector('canvas[aria-label="그리기 캔버스"]');
+          return c.getContext('2d').getImageData(Math.floor(c.width * 0.1), Math.floor(c.height * 0.5), 1, 1).data[1];
+        }),
+      )
+      .toBe(255);
+
+    // Hide reference -> canvas returns to white
+    await page.getByRole('switch', { name: '참고 사진 표시' }).click();
+    await expect.poll(async () => (await readCenter())[1]).toBe(255);
+
+    // Remove reference
+    await page.getByRole('button', { name: '제거' }).click();
+    await expect(page.getByRole('button', { name: '참고 사진 고르기' })).toBeVisible();
+  });
+
+  test('draft recovery on reload and clearUser on logout', async ({ page }) => {
+    await page.goto('/groups/1/draw?as=locked');
+    const canvas = page.locator('canvas[aria-label="그리기 캔버스"]');
+    await expect(canvas).toBeVisible();
+    const box = await canvas.boundingBox();
+
+    // Draw stroke
+    await page.getByRole('button', { name: '코발트 블루' }).click();
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.5, { steps: 5 });
+    await page.mouse.up();
+    await expect(page.getByRole('button', { name: '되돌리기' })).toBeEnabled();
+
+    // Wait briefly for 120ms debounced IndexedDB draft write
+    await page.waitForTimeout(300);
+
+    // Reload page -> draft should recover automatically!
+    await page.reload();
+    await expect(page.getByText('임시 저장한 그림을 불러왔어요.')).toBeVisible();
+    await expect(page.getByRole('button', { name: '되돌리기' })).toBeEnabled();
+
+    // Navigate back to lobby and logout -> clearUser(userId) clears IndexedDB drafts
+    await page.goto('/?as=locked');
+    await page.getByRole('button', { name: '내 계정' }).click();
+    await page.getByRole('button', { name: '계정 관리' }).click();
+    await page.getByRole('button', { name: '로그아웃' }).click();
+    await expect(page.getByRole('button', { name: '로그인', exact: true })).toBeVisible();
+
+    const remainingDrafts = await page.evaluate(async () => {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open('drawlog-drafts', 1);
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const tx = req.result.transaction('drafts', 'readonly');
+          const countReq = tx.objectStore('drafts').count();
+          countReq.onsuccess = () => resolve(countReq.result);
+          countReq.onerror = () => reject(countReq.error);
+        };
+      });
+    });
+    expect(remainingDrafts).toBe(0);
+  });
+
+  test('save with process sharing, re-edit lossless strokes, and replay in Viewer', async ({ page }) => {
+    await page.goto('/groups/1/draw?as=locked');
+    const canvas = page.locator('canvas[aria-label="그리기 캔버스"]');
+    await expect(canvas).toBeVisible();
+    const box = await canvas.boundingBox();
+
+    // Draw stroke and save WITH process sharing enabled
+    await page.getByRole('button', { name: '코발트 블루' }).click();
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.4);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.4, { steps: 6 });
+    await page.mouse.up();
+
+    await page.getByRole('button', { name: '저장' }).click();
+    const saveDialog = page.getByRole('dialog', { name: '그림 저장하기' });
+    const shareSwitch = saveDialog.getByRole('switch', { name: '그리는 과정 공개' });
+    await expect(shareSwitch).toBeEnabled();
+    await shareSwitch.click();
+    await expect(shareSwitch).toHaveAttribute('aria-checked', 'true');
+    await saveDialog.getByRole('button', { name: '저장하기' }).click();
+
+    await expect(page.getByRole('button', { name: '내 그림 수정하기' })).toBeVisible();
+
+    // Re-edit: lossless document loaded -> Undo is immediately enabled!
+    await page.getByRole('button', { name: '내 그림 수정하기' }).click();
+    await expect(page.locator('canvas[aria-label="그리기 캔버스"]')).toBeVisible();
+    await expect(page.getByRole('button', { name: '되돌리기' })).toBeEnabled();
+
+    // Add second stroke and save again
+    const box2 = await page.locator('canvas[aria-label="그리기 캔버스"]').boundingBox();
+    await page.getByRole('button', { name: '코랄 레드' }).click();
+    await page.mouse.move(box2.x + box2.width * 0.2, box2.y + box2.height * 0.65);
+    await page.mouse.down();
+    await page.mouse.move(box2.x + box2.width * 0.8, box2.y + box2.height * 0.65, { steps: 6 });
+    await page.mouse.up();
+
+    await page.getByRole('button', { name: '저장' }).click();
+    const saveDialog2 = page.getByRole('dialog', { name: '그림 저장하기' });
+    await saveDialog2.getByRole('switch', { name: '그리는 과정 공개' }).click();
+    await saveDialog2.getByRole('button', { name: '저장하기' }).click();
+    await expect(page.getByRole('button', { name: '성준의 그림 크게 보기' })).toBeVisible();
+
+    // Open Viewer and play process replay!
+    await page.getByRole('button', { name: '성준의 그림 크게 보기' }).click();
+    const playBtn = page.getByRole('button', { name: '과정 재생' });
+    await expect(playBtn).toBeEnabled();
+    await playBtn.click();
+
+    await expect(page.locator('canvas[aria-label="그리기 과정 재생 화면"]')).toBeVisible();
+    // Replay progresses to 100%
+    await expect(page.locator('.replay-meta')).toContainText('100%', { timeout: 5000 });
   });
 });
 

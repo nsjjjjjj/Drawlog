@@ -530,8 +530,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.layer-add-btn {
+  padding: 0 12px;
+  font-size: 13px;
 }
 
 .trace-note {
@@ -689,7 +694,7 @@
 @media (min-width: 900px) and (min-height: 520px) {
   .draw-studio {
     grid-template-rows: 60px minmax(0, 1fr);
-    grid-template-columns: 92px minmax(0, 1fr) 316px;
+    grid-template-columns: 92px minmax(0, 1fr) 336px;
     grid-template-areas:
       "top top top"
       "tools stage right";

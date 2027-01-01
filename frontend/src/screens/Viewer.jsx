@@ -95,20 +95,13 @@ export default function Viewer({
       const player = createPlayer({
         canvas: canvasRef.current,
         document: doc,
-        maxDuration: 15000,
+        maxDuration: 20,
         onProgress: (p) => {
           const clamped = Math.max(0, Math.min(1, Number(p) || 0));
           setProgress(Math.round(clamped * 100));
           if (clamped >= 1) setReplayState('paused');
         },
       });
-      if (typeof player.onProgress === 'function') {
-        player.onProgress((p) => {
-          const clamped = Math.max(0, Math.min(1, Number(p) || 0));
-          setProgress(Math.round(clamped * 100));
-          if (clamped >= 1) setReplayState('paused');
-        });
-      }
       playerRef.current = player;
       setReplayReady(true);
       player.play();
