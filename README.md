@@ -34,7 +34,7 @@ npm ci
 npx vite --mode mock
 ```
 
-실제 데이터로 실행할 때는 `frontend/.env.example`을 `.env.local`로 복사해 값을 채우고 `vercel dev`를 실행합니다.
+실제 데이터로 실행할 때는 `frontend/.env.example`을 `.env.local`로 복사해 값을 채우고 저장소 루트에서 `vercel dev`를 실행합니다.
 
 ## 환경변수
 
@@ -46,14 +46,13 @@ npx vite --mode mock
 
 ## 배포
 
-Vercel 프로젝트의 Root는 `frontend`입니다.
+Vercel 프로젝트의 Root Directory는 `frontend`이고 GitHub와 연결되어 있습니다. 브랜치를 올리면 미리보기가, `main`에 병합하면 정식 버전이 배포됩니다.
 
 ```bash
 cd supabase/tests && npm ci && cd ../..
 POSTGRES_URL_NON_POOLING=... node supabase/migrate.mjs --check   # 실행해 보고 되돌림
 POSTGRES_URL_NON_POOLING=... node supabase/migrate.mjs           # 적용
-cd frontend
-vercel deploy --target=preview
+vercel deploy --target=preview   # 저장소 루트에서 실행
 ```
 
 ## 테스트

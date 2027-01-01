@@ -1,5 +1,6 @@
 // The real screens against the real Supabase project, with two throwaway accounts that are removed again.
-// Needs SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY and SUPABASE_SERVICE_ROLE_KEY. Serves api/ itself.
+// Needs SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY and SUPABASE_SERVICE_ROLE_KEY. Serves api/ itself,
+// or set BASE (and VERCEL_BYPASS for a protected preview) to check a deployment.
 import { randomUUID } from 'node:crypto';
 import { createServer as createHttp } from 'node:http';
 import { mkdirSync } from 'node:fs';
@@ -23,7 +24,7 @@ const api = createHttp(async (req, res) => {
 }).listen(5199, '127.0.0.1');
 const vite = await createServer({ server: { port: 5198, strictPort: true, host: '127.0.0.1', proxy: { '/api': 'http://127.0.0.1:5199' } } });
 await vite.listen();
-const base = 'http://127.0.0.1:5198';
+const base = process.env.BASE ?? 'http://127.0.0.1:5198';
 const shots = process.env.SHOTS; if (shots) mkdirSync(shots, { recursive: true });
 const browser = await chromium.launch();
 const problems = [];
@@ -38,6 +39,7 @@ async function join(nickname, path = '/') {
   page.on('pageerror', (e) => problems.push(`${nickname}: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') problems.push(`${nickname}: ${m.text()}`); });
   const email = `drawlog-ui-${run}-${emails.length}@example.com`; emails.push(email);
+  if (process.env.VERCEL_BYPASS) await page.goto(`${base}/?x-vercel-protection-bypass=${process.env.VERCEL_BYPASS}&x-vercel-set-bypass-cookie=true`);
   await page.goto(base + path);
   await page.getByRole('tab', { name: '회원가입' }).click();
   await page.getByLabel('닉네임').fill(nickname);
