@@ -1,0 +1,31 @@
+{
+  "hash": "331627bd",
+  "configHash": "27c8ffe6",
+  "lockfileHash": "e3b0c442",
+  "browserHash": "28dad08f",
+  "optimized": {
+    "lucide-react": {
+      "src": "../../frontend/node_modules/lucide-react/dist/esm/lucide-react.js",
+      "file": "lucide-react.js",
+      "fileHash": "97eaf0d8",
+      "needsInterop": false
+    },
+    "react": {
+      "src": "../../frontend/node_modules/react/index.js",
+      "file": "react.js",
+      "fileHash": "d27195b7",
+      "needsInterop": true
+    },
+    "react-dom/client": {
+      "src": "../../frontend/node_modules/react-dom/client.js",
+      "file": "react-dom_client.js",
+      "fileHash": "93a4bae3",
+      "needsInterop": true
+    }
+  },
+  "chunks": {
+    "chunk-6UYXHHG7": {
+      "file": "chunk-6UYXHHG7.js"
+    }
+  }
+}
