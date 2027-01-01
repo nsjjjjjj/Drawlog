@@ -1,0 +1,7 @@
+project_id = "drawlog"
+
+[functions.delete-account]
+verify_jwt = true
+
+[functions.cleanup-storage]
+verify_jwt = false
