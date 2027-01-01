@@ -1,11 +1,3 @@
-export const CANVAS_HISTORY_LIMIT = 15;
-export const CANVAS_INPUT_STYLE = {
-  touchAction: 'none',
-  userSelect: 'none',
-  WebkitUserSelect: 'none',
-  WebkitTouchCallout: 'none',
-  pointerEvents: 'auto',
-};
 export const INSTALL_GUIDE_DISMISSED_KEY = 'drawlog-install-guide-dismissed';
 
 export function isStandaloneMode() {
@@ -33,30 +25,37 @@ export function detectInstallGuideMode(hasPrompt) {
   return 'default';
 }
 
-export function todayString() {
-  const now = new Date();
-  const offset = now.getTimezoneOffset() * 60000;
-  return new Date(now.getTime() - offset).toISOString().slice(0, 10);
+export function formatShortDate(date) {
+  if (!date) return '';
+  const [y, m, d] = date.split('-').map(Number);
+  if (!y || !m || !d) return date;
+  const dt = new Date(y, m - 1, d);
+  const weekday = new Intl.DateTimeFormat('ko-KR', { weekday: 'short' }).format(dt);
+  return `${m}월 ${d}일 (${weekday})`;
 }
 
-export function shiftDate(date, days) {
-  const next = new Date(`${date}T00:00:00`);
-  next.setDate(next.getDate() + days);
-  const offset = next.getTimezoneOffset() * 60000;
-  return new Date(next.getTime() - offset).toISOString().slice(0, 10);
-}
-
-export function tomorrowString() {
-  return shiftDate(todayString(), 1);
-}
-
-export function formatDateLabel(date) {
+export function formatTime(iso) {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
   return new Intl.DateTimeFormat('ko-KR', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    weekday: 'short',
-  }).format(new Date(`${date}T00:00:00`));
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(dt);
+}
+
+export function formatDateTime(iso) {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  return new Intl.DateTimeFormat('ko-KR', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(dt);
 }
 
 export function monthKey(date) {
@@ -80,23 +79,40 @@ export function monthDates(month) {
   return dates;
 }
 
-export function inviteFromUrl() {
-  const pathMatch = window.location.pathname.match(/^\/invite\/([^/]+)/);
-  return pathMatch?.[1] || new URLSearchParams(window.location.search).get('invite') || '';
-}
-
-export function drawingImageUrl(drawing) {
-  return drawing?.imageUrl || drawing?.imagePath || drawing?.thumbnailUrl || '';
-}
-
-export function quoteImageUrl(quote) {
-  return quote?.imageUrl || quote?.imagePath || quote?.thumbnailUrl || '';
+export function inviteFromUrl(locationObj = window.location) {
+  const pathMatch = locationObj.pathname.match(/^\/invite\/([^/]+)/);
+  if (pathMatch?.[1]) return decodeURIComponent(pathMatch[1]).toUpperCase();
+  const param = new URLSearchParams(locationObj.search).get('invite');
+  return param ? param.toUpperCase() : '';
 }
 
 export function messagePreview(content, limit = 72) {
   const text = (content || '').trim().replace(/\s+/g, ' ');
   if (text.length <= limit) return text;
   return `${text.slice(0, limit - 1)}…`;
+}
+
+export async function copyToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  textarea.setAttribute('readonly', '');
+  document.body.appendChild(textarea);
+  textarea.focus();
+  textarea.select();
+  textarea.setSelectionRange(0, text.length);
+  const copied = document.execCommand('copy');
+  document.body.removeChild(textarea);
+  return copied;
 }
 
 function imageFromFile(file) {
@@ -138,4 +154,13 @@ export async function resizeProfileImage(file) {
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
   if (!blob) return file;
   return new File([blob], 'profile.webp', { type: 'image/webp' });
+}
+
+export function avatarTone(seed = '') {
+  const str = String(seed || '');
+  let hash = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    hash = (hash * 31 + str.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash) % 5;
 }
