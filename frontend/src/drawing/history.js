@@ -31,6 +31,8 @@ export function history(mask, base) {
     next = 2,
     cursor = 0,
     cache = [];
+  // Split paths from one pointer share a session-local undo boundary.
+  const continuation = [];
   const ops = [],
     sizes = [JSON.stringify({ ...header, ops: [] }).length],
     counts = [0];
@@ -82,11 +84,13 @@ export function history(mask, base) {
         throw new Error('Unsupported drawing command');
     }
   }
-  function push(s) {
+  function push(s, joined = false) {
     const bytes = new TextEncoder().encode(JSON.stringify(s)).length;
     apply(s);
     cache = cache.filter((c) => c.at <= cursor);
     ops.length = cursor;
+    continuation.length = cursor;
+    continuation.push(joined);
     ops.push(s);
     sizes[cursor + 1] = sizes[cursor] + bytes + Number(cursor > 0);
     counts[cursor + 1] = counts[cursor] + (s.points?.length ?? 0);
@@ -108,7 +112,11 @@ export function history(mask, base) {
   }
   return {
     push,
-    seek,
+    step(delta) {
+      let target = cursor + delta;
+      while (continuation[target]) target += delta;
+      seek(target);
+    },
     get cursor() {
       return cursor;
     },

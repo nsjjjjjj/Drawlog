@@ -38,7 +38,8 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
   function update() {
     if (dead) return;
     if (!h.layers.some((l) => l.id === active)) active = h.layers.at(-1).id;
-    draw();
+    if (phase === 'drawing') frame ??= requestAnimationFrame(draw);
+    else draw();
     onState({
       phase,
       canUndo: ready() && h.cursor > 0,
@@ -50,12 +51,12 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
       exportable: h.exportable,
     });
   }
-  function push(s) {
-    h.push(s);
+  function push(s, joined) {
+    h.push(s, joined);
     if (h.cursor <= clean) clean = -1;
   }
   function finish() {
-    for (const s of commands()) push(s);
+    commands().forEach((s, index) => push(s, index > 0));
     stroke = null;
   }
   function resize() {
@@ -186,7 +187,7 @@ export function createDrawingEngine({ surface, onState = () => {} }) {
   }
   function step(delta) {
     if (!ready()) return;
-    h.seek(h.cursor + delta);
+    h.step(delta);
     update();
   }
   return {

@@ -1,4 +1,4 @@
-import { maskStroke } from './brushes.js';
+import { drawStroke } from './brushes.js';
 export function board(source) {
   const c = document.createElement('canvas');
   c.width = c.height = 1024;
@@ -9,11 +9,15 @@ export function board(source) {
 export const layer = (id, source) => ({ id, visible: true, opacity: 255, ctx: board(source) });
 export const copy = (layers) => layers.map((l) => ({ ...l, ctx: board(l.ctx.canvas) }));
 export function paint(ctx, stroke, mask) {
-  maskStroke(mask, stroke);
+  if (stroke.tool === 'pen' && stroke.opacity === 255) {
+    drawStroke(ctx, stroke, false);
+    return;
+  }
+  const bounds = drawStroke(mask, stroke, true);
   ctx.save();
   ctx.globalAlpha = stroke.opacity / 255;
   if (stroke.tool === 'eraser') ctx.globalCompositeOperation = 'destination-out';
-  ctx.drawImage(mask.canvas, 0, 0);
+  ctx.drawImage(mask.canvas, ...bounds, ...bounds);
   ctx.restore();
 }
 export function compose(ctx, layers, preview, mask, scratch) {
