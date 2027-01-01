@@ -75,23 +75,29 @@ export function flush() {
   if (!pending.size) return tail;
   const entries = [...pending.values()];
   pending.clear();
-  const result = enqueue(() =>
-    transact('readwrite', (store) => {
-      for (const { ids, value } of entries) {
-        validateDocument(value.document, { local: true });
-        if (value.document.base && !(value.base instanceof Blob))
-          throw new TypeError('Missing draft base');
-        store.put({ userId: ids[0], value }, ids);
+  const result = enqueue(async () => {
+    // WebKit private contexts may reject Blob values in IndexedDB. Store
+    // the bytes and MIME type in one transaction and restore the public Blob.
+    for (const { value } of entries) {
+      validateDocument(value.document, { local: true });
+      if (value.document.base) {
+        if (!(value.base instanceof Blob)) throw new TypeError('Missing draft base');
+        value.base = { type: value.base.type, bytes: await value.base.arrayBuffer() };
       }
-    }),
-  );
+    }
+    return transact('readwrite', (store) => {
+      for (const { ids, value } of entries) store.put({ userId: ids[0], value }, ids);
+    });
+  });
   for (const { waiters } of entries)
     for (const { resolve, reject } of waiters) result.then(resolve, reject);
   return result;
 }
 export async function load(key) {
   await flush();
-  return (await transact('readonly', (store) => store.get(id(key))))?.value ?? null;
+  const draft = (await transact('readonly', (store) => store.get(id(key))))?.value ?? null;
+  if (draft?.base) draft.base = new Blob([draft.base.bytes], { type: draft.base.type });
+  return draft;
 }
 function discard(match) {
   for (const [k, entry] of pending)
